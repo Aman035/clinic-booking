@@ -1,0 +1,19 @@
+{
+  "name": "clinic-booking",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces",
+    "demo": "npm run demo -w apps/api"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
