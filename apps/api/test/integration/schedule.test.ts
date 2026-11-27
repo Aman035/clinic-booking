@@ -13,7 +13,7 @@ import { createTestContext, makeSlot, makeStaff, phone, resetDb } from '../helpe
 
 const ctx = createTestContext();
 afterAll(() => ctx.close());
-beforeEach(() => resetDb(ctx.db));
+beforeEach(() => resetDb(ctx.db, ctx.deps.background));
 
 const everyDay = (startTime: string, endTime: string, capacity = 1) =>
   [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, startTime, endTime, slotMinutes: 30, capacity }));

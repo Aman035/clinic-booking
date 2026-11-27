@@ -7,13 +7,13 @@ const ctx = createTestContext(5);
 let app: FastifyInstance;
 
 beforeAll(async () => {
-  ({ app } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, logger: false }));
+  ({ app } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, background: ctx.deps.background, logger: false }));
 });
 afterAll(async () => {
   await app.close();
   await ctx.close();
 });
-beforeEach(() => resetDb(ctx.db));
+beforeEach(() => resetDb(ctx.db, ctx.deps.background));
 
 /** Creates a receptionist for the clinic and returns auth headers for their session. */
 async function signIn(clinicId: string): Promise<{ authorization: string }> {
@@ -76,6 +76,11 @@ describe('HTTP API', () => {
 
     const down = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, headers, payload: { capacity: 1 } });
     expect(down.statusCode).toBe(409);
+  });
+
+  it('keeps the dev inbox off unless DEV_INBOX is set', async () => {
+    const res = await app.inject({ method: 'GET', url: '/dev/inbox?phone=9812345678' });
+    expect(res.statusCode).toBe(404);
   });
 
   it('validates input', async () => {

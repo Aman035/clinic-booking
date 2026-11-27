@@ -7,7 +7,7 @@ import { createTestContext, makeSlot, phone, resetDb, slotState } from '../helpe
 
 const ctx = createTestContext();
 afterAll(() => ctx.close());
-beforeEach(() => resetDb(ctx.db));
+beforeEach(() => resetDb(ctx.db, ctx.deps.background));
 
 const input = (slotId: string, i: number, extra: Partial<BookingInput> = {}): BookingInput => ({
   slotId,

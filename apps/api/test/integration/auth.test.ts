@@ -7,13 +7,13 @@ const ctx = createTestContext(5);
 let app: FastifyInstance;
 
 beforeAll(async () => {
-  ({ app } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, logger: false }));
+  ({ app } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, background: ctx.deps.background, logger: false }));
 });
 afterAll(async () => {
   await app.close();
   await ctx.close();
 });
-beforeEach(() => resetDb(ctx.db));
+beforeEach(() => resetDb(ctx.db, ctx.deps.background));
 
 async function signIn(clinicId: string) {
   const staff = await makeStaff(ctx.db, clinicId);
@@ -45,7 +45,7 @@ describe('staff sign-in', () => {
 
   it('rate limits sign-in attempts from one address', async () => {
     // Own app instance, so its in-memory limiter does not affect the other tests.
-    const { app: limited } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, logger: false });
+    const { app: limited } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, background: ctx.deps.background, logger: false });
     const codes: number[] = [];
     for (let i = 0; i < 22; i++) {
       const res = await limited.inject({ method: 'POST', url: '/auth/login', payload: { email: 'x@x.example', password: 'nope' } });

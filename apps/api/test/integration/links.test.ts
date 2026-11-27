@@ -10,7 +10,7 @@ import { createTestContext, makeSlot, makeStaff, phone, resetDb, slotState } fro
 
 const ctx = createTestContext();
 afterAll(() => ctx.close());
-beforeEach(() => resetDb(ctx.db));
+beforeEach(() => resetDb(ctx.db, ctx.deps.background));
 
 const REASON = 'recurring chest pain and anxiety';
 
