@@ -306,8 +306,10 @@ messaging logs.
   the appointment. The patient page shows clinic, doctor, time and status, and nothing else.
 - **Visit reason** is visible to clinic staff only. It is never in a link, a message, or a
   patient-facing API response (covered by tests).
-- **Staff auth** (not built here): per-clinic staff accounts, sessions scoped to one clinic, and an
-  audit log of who changed which appointment.
+- **Staff auth** (built): per-clinic staff accounts with scrypt password hashes, opaque 12 hour
+  sessions stored as hashes, every reception query scoped to the session's clinic, and an audit
+  log written in the same transaction as each change. At scale: SSO for clinic chains, roles
+  (receptionist, doctor, clinic admin), and audit log retention rules.
 - **Rate limiting** on booking and link endpoints per IP and per phone number.
 - Encryption at rest and in transit, backups with point-in-time recovery, and retention rules in
   line with the DPDP Act.

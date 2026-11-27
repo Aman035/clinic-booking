@@ -70,9 +70,14 @@ make down
 |---|---|
 | Patient booking | http://localhost:8080 |
 | Receptionist board | http://localhost:8080/#/reception |
+
+Receptionist demo logins, one per clinic: `reception@indiranagar.example`,
+`reception@koramangala.example`, `reception@whitefield.example`, password `clinic-demo-123`
+(set `SEED_STAFF_PASSWORD` to change it).
 | API health | http://localhost:3000/healthz |
 
-To see the live updates: open the receptionist board for *Sunrise Family Clinic*, pick tomorrow,
+To see the live updates: sign in to the board as `reception@indiranagar.example` (Sunrise Family
+Clinic), pick tomorrow,
 then book or cancel from the patient app in another window. The board changes within a second.
 
 For hot reload during development: `make dev` (API on :3000, web on :5173).
@@ -87,6 +92,8 @@ For hot reload during development: `make dev` (API on :3000, web on :5173).
 - Get one reminder: 24 hours before, or 2 hours before for same-day bookings.
 
 **Receptionists**
+- Sign in with their own account. They only ever see and change their own clinic, and every change
+  they make is in an audit log with their name on it.
 - One board per clinic per day: doctors as columns, time slots as rows, every appointment with its
   status, source (online or phone) and visit reason.
 - Book patients who phone in. The patient gets the same link by message as an online booking.
@@ -154,7 +161,9 @@ erDiagram
   slots ||--o{ appointments : "up to capacity"
   patients ||--o{ appointments : books
   appointments ||--|| appointment_links : "one link"
-  appointments ||--o{ messages : "at most 2"
+  appointments ||--o{ messages : "at most 3"
+  clinics ||--o{ staff : employs
+  staff ||--o{ audit_log : "acts in"
 ```
 
 The schema is in [`001_init.sql`](apps/api/src/db/migrations/001_init.sql). The parts that carry
@@ -167,6 +176,8 @@ weight:
 | `appointments` | partial unique `(slot_id, patient_id) WHERE status <> 'cancelled'` | Same patient cannot take two seats in one overbooked slot |
 | `appointment_links` | `token_hash` stores SHA-256 only | A database leak does not leak working links |
 | `messages` | `UNIQUE (appointment_id, kind)` | One confirmation, one reminder, and one cancellation notice if the clinic cancels. Never more |
+| `staff_sessions` | `token_hash` stores SHA-256 only | Same reasoning as links |
+| `audit_log` | written in the same transaction as the change | The log and the data cannot disagree |
 
 ## How the key flows work
 
@@ -293,6 +304,9 @@ GST. A message that is mid-send when the appointment is cancelled is dropped, no
 | **Events published after commit, best effort** | Simple, and screens resync on reconnect and every 60 s | A dropped event shows up up to a minute late. A transactional outbox fixes this when it matters |
 | **SSE, not WebSockets** | Traffic is one way. SSE works through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
 | **Opaque HMAC-derived tokens, not JWTs** | Short enough for an SMS, no data inside, rebuildable without storing, and can be revoked server-side (`revoked_at`), which a JWT cannot. Nothing revokes them yet | One DB lookup per link open. Trivial |
+| **Clinic comes from the session, never the URL** | Staff routes have no clinic id in the path. Every query filters on the session's clinic, and another clinic's appointment answers 404, same as a missing one | Staff who cover two clinics would need two accounts (or a clinic switcher later) |
+| **SSE tickets instead of the session token in the URL** | `EventSource` cannot send headers. A one-minute HMAC ticket bound to the clinic keeps the long-lived token out of URLs and logs | The client reconnects itself (fresh ticket, backoff) instead of relying on the browser's built-in retry |
+| **Opaque session tokens in localStorage, not cookies** | The web app and API are on different origins (GitHub Pages vs API host); bearer tokens avoid third-party cookie and CSRF issues | An XSS bug could read the token. The app renders no HTML from data, and sessions expire in 12 h |
 | **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links. Also keeps tokens out of web server logs | Uglier URLs (`/#/a/...`) |
 | **Preact in production, React in development** | Patient bundle goes from 73 KB to 12 KB gzipped. Matters on an ₹8,000 phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the build has been tested in the browser |
 | **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality. The design leans on size and tabular numbers instead |
@@ -334,8 +348,13 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | GET | `/links/:token` | patient | minimal view. `404 LINK_INVALID`, `410 LINK_EXPIRED` |
 | POST | `/links/:token/confirm` | patient | idempotent |
 | POST | `/links/:token/cancel` | patient | idempotent, frees the seat. `409 TOO_LATE` after start |
-| GET | `/reception/clinics/:clinicId/board?date=` | staff | doctors, slots, appointments for the day |
-| GET | `/reception/clinics/:clinicId/stream` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated` |
+| POST | `/auth/login` | staff | `{ email, password }` returns a session token (12 h) |
+| POST | `/auth/logout` | staff | revokes the session |
+| GET | `/auth/me` | staff | who am I, which clinic |
+| GET | `/reception/board?date=` | staff | doctors, slots, appointments for the day, for the staff member's clinic |
+| POST | `/reception/stream-ticket` | staff | one-minute ticket for the SSE URL |
+| GET | `/reception/stream?clinic=&ticket=` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated` |
+| GET | `/reception/audit?appointmentId=` | staff | last 100 changes at this clinic: who, what, when |
 | POST | `/reception/bookings` | staff | phone booking, optional `reason` |
 | POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `complete`, `no_show` |
 | PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, applies to today only |
@@ -379,7 +398,9 @@ apps/
         appointments/          state machine, shared queries, event publishing
         links/                 patient view and actions by token
         catalog/               clinics, doctors, free slots
-        reception/             board, phone booking, actions, SSE hub
+        auth/                  staff sessions, SSE tickets
+        audit/                 audit log writes
+        reception/             board, phone booking, actions, SSE hub (all clinic-scoped)
         messaging/             schedule plan, templates, provider, worker
     test/
       unit/                    pure logic
@@ -406,7 +427,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-57 tests (`make check` on 27 Nov 2026): 26 unit, 31 integration against real Postgres. The ones
+69 tests (`make check` on 27 Nov 2026): 32 unit, 37 integration against real Postgres. The ones
 that matter most:
 
 | Test | What it proves |
@@ -422,6 +443,9 @@ that matter most:
 | Cancel while a message is mid-send | message dropped, not retried |
 | Clinic cancels | patient gets a cancellation notice, without the visit reason |
 | Reused idempotency key, different phone | rejected with `422` |
+| Staff of clinic A act on clinic B (cancel, book, delay, capacity) | `404` every time, nothing changes |
+| Reception routes without a session, or after logout | `401` |
+| Audit log after a phone booking, patient confirm and clinic cancel | three entries, right actor and staff name |
 
 The load demo is different from the tests: it goes over real HTTP, through the full stack, with
 the "freed slot" scenario from the brief (book, cancel, then 200 go for it).
@@ -437,7 +461,8 @@ API (`apps/api/.env.example`):
 | `CORS_ORIGINS` | Comma separated, e.g. `https://<user>.github.io` |
 | `PUBLIC_WEB_URL` | Base URL of the web app, used to build patient links |
 | `LINK_SECRET` | Long random string. Required in production. Rotating it voids all links |
-| `SEED_ON_START` | `true` to create demo clinics and top up 7 days of slots on boot |
+| `SEED_ON_START` | `true` to create demo clinics and staff, and top up 7 days of slots on boot |
+| `SEED_STAFF_PASSWORD` | password for the seeded receptionist accounts (default `clinic-demo-123`) |
 | `MESSAGE_WORKER` | `false` to run an API instance without the message worker |
 | `DB_POOL_MAX`, `PORT`, `LOG_LEVEL` | the usual |
 
@@ -452,17 +477,16 @@ Hosting plan: the web app is static and goes on GitHub Pages (hash routing means
 work without server rewrites). The API runs as one container on any host that runs Docker, with
 managed Postgres and Redis.
 
-> **A hosted demo holds only made-up data.** Staff routes have no login in this build (see Out of
-> scope), so anyone with the URL can read and change the reception board. Do not enter real
-> patient details there.
+> **A hosted demo holds only made-up data.** The demo receptionist password is published in this
+> README so reviewers can sign in. Set `SEED_STAFF_PASSWORD` for anything that is not a demo, and
+> never enter real patient details into a demo.
 
 ## Out of scope
 
 Left out on purpose to keep the build small and correct:
 
-- **Staff authentication and authorisation.** The reception routes are open, including to the
-  load demo, which reads the board to verify the result. In production they
-  sit behind per-clinic staff login, scoped to that clinic, with an audit log.
+- **Staff account management.** Accounts come from the seed. There is no sign-up, password reset,
+  or roles beyond receptionist.
 - **Real WhatsApp/SMS delivery.** The provider is a mock behind an interface; templates, cost
   tracking, retries and fallback are real.
 - **Doctor schedule management.** Slots come from the seed. A real system generates them from
@@ -473,17 +497,16 @@ Left out on purpose to keep the build small and correct:
 
 ## What I would do next
 
-1. Staff login and clinic scoping, with an audit log of every status change.
-2. A board control for the doctor's per-slot capacity (the API exists).
-3. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
+1. A board control for the doctor's per-slot capacity (the API exists).
+2. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
    directly into filled slots.
-4. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
+3. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
    guessed.
-5. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
+4. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
    never opened.
-6. Hindi and regional-language templates and UI.
-7. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
-8. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
+5. Hindi and regional-language templates and UI.
+6. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+7. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
 
 ## Time
 
