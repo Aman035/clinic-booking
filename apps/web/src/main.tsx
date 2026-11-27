@@ -14,11 +14,10 @@ function App() {
   const manage = route.match(/^\/a\/([A-Za-z0-9_-]+)$/);
   if (manage) return <ManagePage token={manage[1]!} />;
 
-  const reception = route.match(/^\/reception(?:\/([0-9a-f-]{36}))?$/);
-  if (reception) {
+  if (route.startsWith('/reception')) {
     return (
       <Suspense fallback={<p className="page">Loading…</p>}>
-        <ReceptionPage clinicId={reception[1]} />
+        <ReceptionPage />
       </Suspense>
     );
   }

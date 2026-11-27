@@ -220,3 +220,5 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); outline:
 @media (prefers-reduced-motion: reduce) {
   .chip { transition: none; }
 }
+
+.linklike { background: none; border: 0; padding: 0; color: var(--green-dark); text-decoration: underline; cursor: pointer; font: inherit; }

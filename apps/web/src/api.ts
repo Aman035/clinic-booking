@@ -5,6 +5,8 @@
  *   as idempotent: bookings carry an Idempotency-Key, confirm/cancel are idempotent by design)
  * - errors come back as ApiError with the server's error code, so screens can react precisely
  */
+import { getSession, setSession } from './session';
+
 export const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -24,6 +26,8 @@ interface RequestOptions {
   /** Retry on network errors and 5xx. Only for requests that are safe to repeat. */
   retry?: boolean;
   timeoutMs?: number;
+  /** Send the staff session. A 401 then signs the screen out. */
+  auth?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +43,10 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       const headers: Record<string, string> = {};
       if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
       if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
+      if (opts.auth) {
+        const session = getSession();
+        if (session) headers['Authorization'] = `Bearer ${session.token}`;
+      }
 
       const res = await fetch(`${API_URL}${path}`, {
         method,
@@ -50,6 +58,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       if (res.ok) return json as T;
 
       const err = new ApiError(res.status, json?.error?.code ?? 'UNKNOWN', json?.error?.message ?? res.statusText);
+      if (opts.auth && res.status === 401) setSession(null);
       if (res.status < 500 || attempt >= retries) throw err;
     } catch (err) {
       if (err instanceof ApiError && err.status < 500) throw err;
