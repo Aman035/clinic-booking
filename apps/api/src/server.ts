@@ -2,18 +2,22 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import type { Redis } from 'ioredis';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import type { Config } from './config.js';
 import type { Db } from './db/pool.js';
 import type { Deps } from './deps.js';
+import { Background } from './lib/background.js';
 import { AppError } from './lib/errors.js';
+import { IndianMobile } from './lib/validation.js';
 import type { EventBus } from './lib/events.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { bookingRoutes } from './modules/booking/booking.routes.js';
 import { catalogRoutes } from './modules/catalog/catalog.routes.js';
 import { linksRoutes } from './modules/links/links.routes.js';
 import { receptionRoutes } from './modules/reception/reception.routes.js';
+import type { MockProvider } from './modules/messaging/provider.js';
 import { StreamHub } from './modules/reception/stream-hub.js';
+import { waitlistRoutes } from './modules/waitlist/waitlist.routes.js';
 
 export interface AppOptions {
   config: Config;
@@ -21,6 +25,10 @@ export interface AppOptions {
   bus: EventBus;
   /** Shared store for rate limits across instances. Without it, limits are per instance. */
   redis?: Redis;
+  /** The mock provider, for the optional dev inbox. */
+  inbox?: MockProvider;
+  /** Tests pass their own so they can wait for post-response work between cases. */
+  background?: Background;
   logger?: boolean;
 }
 
@@ -43,7 +51,8 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
     bodyLimit: 16 * 1024,
   });
 
-  const deps: Deps = { config: opts.config, db: opts.db, bus: opts.bus, log: app.log };
+  const background = opts.background ?? new Background((err) => app.log.warn({ err }, 'background task failed'));
+  const deps: Deps = { config: opts.config, db: opts.db, bus: opts.bus, log: app.log, background };
   const hub = new StreamHub(opts.bus);
 
   await app.register(cors, {
@@ -96,9 +105,23 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await app.register(async (r) => catalogRoutes(r, deps));
   await app.register(async (r) => bookingRoutes(r, deps));
   await app.register(async (r) => linksRoutes(r, deps));
+  await app.register(async (r) => waitlistRoutes(r, deps));
   await app.register(async (r) => authRoutes(r, deps));
   await app.register(async (r) => receptionRoutes(r, deps, hub));
 
-  app.addHook('onClose', async () => hub.close());
+  if (opts.config.DEV_INBOX && opts.inbox) {
+    const inbox = opts.inbox;
+    app.log.warn('DEV_INBOX is on: mocked messages are readable at /dev/inbox. Demo use only.');
+    app.get('/dev/inbox', async (req, reply) => {
+      const { phone } = z.object({ phone: IndianMobile }).parse(req.query);
+      reply.header('Cache-Control', 'no-store');
+      return inbox.inboxFor(phone);
+    });
+  }
+
+  app.addHook('onClose', async () => {
+    hub.close();
+    await background.drain();
+  });
   return { app, deps, hub };
 }

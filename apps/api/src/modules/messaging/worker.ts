@@ -2,7 +2,8 @@ import type { Deps } from '../../deps.js';
 import { deriveLinkToken } from '../../lib/tokens.js';
 import { manageUrl } from '../booking/booking.routes.js';
 import type { MessageProvider } from './provider.js';
-import { bookingConfirmation, cancellation, reminder } from './templates.js';
+import { offerToken } from '../waitlist/waitlist.service.js';
+import { bookingConfirmation, cancellation, reminder, waitlistOffer } from './templates.js';
 
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 3;
@@ -11,7 +12,7 @@ const STALE_LOCK = '5 minutes';
 
 interface DueMessage {
   id: string;
-  kind: 'booking_confirmation' | 'reminder' | 'cancellation';
+  kind: 'booking_confirmation' | 'reminder' | 'cancellation' | 'waitlist_offer';
   channel: 'whatsapp' | 'sms';
   attempts: number;
   phone: string;
@@ -19,7 +20,10 @@ interface DueMessage {
   doctor_name: string;
   timezone: string;
   starts_at: Date;
-  link_id: string;
+  /** Appointment messages: the link id. Offer messages: the offer id. */
+  subject_id: string;
+  /** Offer messages only: false once the offer is claimed, expired or the seat is gone. */
+  still_relevant: boolean;
 }
 
 /**
@@ -31,15 +35,26 @@ interface DueMessage {
  * integration can dedupe; a repeated reminder is harmless anyway.
  */
 export async function processDueMessages(deps: Deps, provider: MessageProvider): Promise<number> {
+  const [appointments, offers] = [await claimAppointmentMessages(deps), await claimOfferMessages(deps)];
+  const rows = [...appointments, ...offers];
+  await Promise.all(rows.map((m) => sendOne(deps, provider, m)));
+  return rows.length;
+}
+
+const DUE = (subject: 'appointment_id' | 'waitlist_offer_id') => `
+  WITH due AS (
+    SELECT m.id FROM messages m
+     WHERE m.${subject} IS NOT NULL
+       AND ((m.status = 'pending' AND m.send_at <= now())
+         OR (m.status = 'sending' AND m.locked_at < now() - interval '${STALE_LOCK}'))
+     ORDER BY m.send_at
+     LIMIT $1
+     FOR UPDATE SKIP LOCKED
+  )`;
+
+async function claimAppointmentMessages(deps: Deps): Promise<DueMessage[]> {
   const { rows } = await deps.db.query<DueMessage>(
-    `WITH due AS (
-       SELECT m.id FROM messages m
-        WHERE (m.status = 'pending' AND m.send_at <= now())
-           OR (m.status = 'sending' AND m.locked_at < now() - interval '${STALE_LOCK}')
-        ORDER BY m.send_at
-        LIMIT $1
-        FOR UPDATE SKIP LOCKED
-     )
+    `${DUE('appointment_id')}
      UPDATE messages m
         SET status = 'sending', locked_at = now(), attempts = m.attempts + 1
        FROM due, appointments a, patients p, doctors d, clinics c, slots s, appointment_links l
@@ -49,24 +64,52 @@ export async function processDueMessages(deps: Deps, provider: MessageProvider):
         AND d.id = a.doctor_id AND c.id = a.clinic_id AND s.id = a.slot_id
         AND l.appointment_id = a.id
   RETURNING m.id, m.kind, m.channel, m.attempts, p.phone, c.name AS clinic_name,
-            d.name AS doctor_name, c.timezone, s.starts_at, l.id AS link_id`,
+            d.name AS doctor_name, c.timezone, s.starts_at, l.id AS subject_id, true AS still_relevant`,
     [BATCH_SIZE],
   );
+  return rows;
+}
 
-  await Promise.all(rows.map((m) => sendOne(deps, provider, m)));
-  return rows.length;
+async function claimOfferMessages(deps: Deps): Promise<DueMessage[]> {
+  const { rows } = await deps.db.query<DueMessage>(
+    `${DUE('waitlist_offer_id')}
+     UPDATE messages m
+        SET status = 'sending', locked_at = now(), attempts = m.attempts + 1
+       FROM due, waitlist_offers o, waitlist_entries e, patients p, slots s, doctors d, clinics c
+      WHERE m.id = due.id AND o.id = m.waitlist_offer_id AND e.id = o.entry_id AND p.id = e.patient_id
+        AND s.id = o.slot_id AND d.id = s.doctor_id AND c.id = d.clinic_id
+  RETURNING m.id, m.kind, m.channel, m.attempts, p.phone, c.name AS clinic_name,
+            d.name AS doctor_name, c.timezone, s.starts_at, o.id AS subject_id,
+            (o.claimed_at IS NULL AND o.expires_at > now() AND e.status = 'waiting'
+              AND s.booked_count < s.capacity AND s.closed_at IS NULL) AS still_relevant`,
+    [BATCH_SIZE],
+  );
+  return rows;
 }
 
 async function sendOne(deps: Deps, provider: MessageProvider, m: DueMessage): Promise<void> {
+  if (!m.still_relevant) {
+    // e.g. a waitlist offer whose seat was taken before we got to it. Nothing to say.
+    await deps.db.query(`UPDATE messages SET status = 'skipped', locked_at = NULL WHERE id = $1`, [m.id]);
+    return;
+  }
+  const isOffer = m.kind === 'waitlist_offer';
+  const base = deps.config.PUBLIC_WEB_URL.replace(/\/$/, '');
   const data = {
     clinicName: m.clinic_name,
     doctorName: m.doctor_name,
     startsAt: m.starts_at,
     timezone: m.timezone,
-    link: manageUrl(deps, deriveLinkToken(deps.config.LINK_SECRET, m.link_id)),
+    link: isOffer
+      ? `${base}/#/w/${offerToken(deps.config.LINK_SECRET, m.subject_id)}`
+      : manageUrl(deps, deriveLinkToken(deps.config.LINK_SECRET, m.subject_id)),
   };
-  const body =
-    m.kind === 'reminder' ? reminder(data) : m.kind === 'cancellation' ? cancellation(data) : bookingConfirmation(data);
+  const body = {
+    booking_confirmation: bookingConfirmation,
+    reminder,
+    cancellation,
+    waitlist_offer: waitlistOffer,
+  }[m.kind](data);
 
   const result = await provider
     .send({ id: m.id, to: m.phone, channel: m.channel, body })

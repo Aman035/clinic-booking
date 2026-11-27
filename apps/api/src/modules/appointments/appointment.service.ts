@@ -5,6 +5,7 @@ import { AppError } from '../../lib/errors.js';
 import { getStaffAppointment, type AppointmentStatus, type StaffAppointment } from './appointment.repo.js';
 import { publishAppointment, publishSlot } from './appointment.events.js';
 import { audit } from '../audit/audit.js';
+import { offerFreedSeat } from '../waitlist/waitlist.service.js';
 
 export type Actor = 'patient' | 'clinic';
 export type Action = 'confirm' | 'cancel' | 'check_in' | 'complete' | 'no_show';
@@ -91,13 +92,17 @@ export async function transition(
     return { appointment: (await getStaffAppointment(tx, appointmentId))!, changed: true };
   });
 
-  if (result.changed) void publishChange(deps, result.appointment, action);
+  if (result.changed) deps.background.run(() => publishChange(deps, result.appointment, action));
   return result;
 }
 
 async function publishChange(deps: Deps, appointment: StaffAppointment, action: Action): Promise<void> {
   await publishAppointment(deps, appointment);
-  if (action === 'cancel') await publishSlot(deps, appointment.slotId, appointment.clinicId);
+  if (action === 'cancel') {
+    await publishSlot(deps, appointment.slotId, appointment.clinicId);
+    // A freed seat goes to the waitlist first.
+    await offerFreedSeat(deps, appointment.slotId);
+  }
 }
 
 /**
