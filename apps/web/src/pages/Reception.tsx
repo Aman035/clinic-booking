@@ -192,7 +192,7 @@ function ClinicBoard({ clinicId }: { clinicId: string }) {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.startsAt}>
+              <tr key={r.startsAt} className={new Date(r.startsAt).getTime() < now ? 'grid__past' : undefined}>
                 <th scope="row" className="grid__time">{formatTime(r.startsAt)}</th>
                 {r.cells.map(({ doctor, slot, appts }) => (
                   <td key={doctor.id}>
