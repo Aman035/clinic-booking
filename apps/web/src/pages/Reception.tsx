@@ -85,10 +85,9 @@ function useBoard(clinicId: string, date: string) {
     // EventSource reconnects by itself. On every (re)connect we reload the board, so anything
     // missed while disconnected is picked up; events then apply on top.
     const es = new EventSource(`${API_URL}/reception/clinics/${clinicId}/stream`);
-    let opened = false;
     es.onopen = () => {
-      if (opened) reload();
-      opened = true;
+      // Includes the first open: closes the gap between the initial board fetch and the stream.
+      reload();
       setLive('live');
     };
     es.onerror = () => setLive('reconnecting');
@@ -227,12 +226,16 @@ function AppointmentChip({
   onChange: (a: StaffAppointment) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [askCancel, setAskCancel] = useState(false);
   const act = async (action: string) => {
     setBusy(true);
+    setError(null);
     try {
       onChange(await api<StaffAppointment>(`/reception/appointments/${appt.id}/${action}`, { method: 'POST', retry: true }));
+      setAskCancel(false);
     } catch (e) {
-      console.warn((e as ApiError).message);
+      setError((e as ApiError).message);
     } finally {
       setBusy(false);
     }
@@ -253,19 +256,35 @@ function AppointmentChip({
         {upcoming && <button disabled={busy} onClick={() => act('check_in')}>Check in</button>}
         {appt.status === 'checked_in' && <button disabled={busy} onClick={() => act('complete')}>Done</button>}
         {upcoming && <button disabled={busy} onClick={() => act('no_show')}>No-show</button>}
-        {upcoming && <button disabled={busy} onClick={() => act('cancel')}>Cancel</button>}
+        {upcoming && !askCancel && <button disabled={busy} onClick={() => setAskCancel(true)}>Cancel</button>}
+        {upcoming && askCancel && (
+          <>
+            <button className="danger" disabled={busy} onClick={() => act('cancel')}>Cancel and tell patient</button>
+            <button disabled={busy} onClick={() => setAskCancel(false)}>Keep</button>
+          </>
+        )}
       </div>
+      {error && <p className="chip__error" role="alert">{error}</p>}
     </div>
   );
 }
 
 function RunningLate({ doctor }: { doctor: Doctor }) {
-  const set = (minutes: number) =>
-    api(`/reception/doctors/${doctor.id}/running-late`, { method: 'PUT', body: { minutes }, retry: true }).catch(() => undefined);
+  const [value, setValue] = useState(doctor.runningLateMinutes);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setValue(doctor.runningLateMinutes), [doctor.runningLateMinutes]);
+  const set = (minutes: number) => {
+    setValue(minutes);
+    setFailed(false);
+    api(`/reception/doctors/${doctor.id}/running-late`, { method: 'PUT', body: { minutes }, retry: true }).catch(() => {
+      setValue(doctor.runningLateMinutes);
+      setFailed(true);
+    });
+  };
   return (
     <label className="late small">
-      Running late
-      <select value={doctor.runningLateMinutes} onChange={(e) => set(Number(e.target.value))}>
+      Running late{failed && <span className="error"> (not saved, try again)</span>}
+      <select value={value} onChange={(e) => set(Number(e.target.value))}>
         {[0, 10, 20, 30, 45, 60, 90].map((m) => (
           <option key={m} value={m}>{m === 0 ? 'On time' : `${m} min`}</option>
         ))}

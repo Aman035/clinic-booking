@@ -173,12 +173,15 @@ function DetailsForm({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // One key per slot choice. If the response is lost and the patient taps again,
-  // the server recognises the retry and returns the same booking instead of a second one.
-  const key = useRef(newIdempotencyKey());
-  useEffect(() => {
-    key.current = newIdempotencyKey();
-  }, [slot.id]);
+  // One key per (slot, phone). If the response is lost and the patient taps again, the server
+  // recognises the retry and returns the same booking. Fixing a typo in the number starts a new
+  // booking instead of replaying the old one.
+  const key = useRef<{ for: string; value: string } | null>(null);
+  const keyFor = (phone: string) => {
+    const id = `${slot.id}|${phone.replace(/\D/g, '')}`;
+    if (key.current?.for !== id) key.current = { for: id, value: newIdempotencyKey() };
+    return key.current.value;
+  };
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -189,7 +192,7 @@ function DetailsForm({
       const res = await api<Booked>('/bookings', {
         method: 'POST',
         body: { slotId: slot.id, name: form.get('name'), phone: form.get('phone') },
-        idempotencyKey: key.current,
+        idempotencyKey: keyFor(String(form.get('phone') ?? '')),
         retry: true,
       });
       onBooked(res);

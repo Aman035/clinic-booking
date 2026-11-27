@@ -27,6 +27,10 @@ export function ManagePage({ token }: { token: string }) {
       setAskCancel(false);
     } catch (err) {
       setActionError((err as ApiError).message);
+      // The appointment may have changed underneath us (e.g. the clinic cancelled). Show the truth.
+      api<PatientView>(`/links/${token}`)
+        .then((view) => setLoad({ state: 'ready', view }))
+        .catch(() => undefined);
     } finally {
       setBusy(null);
     }
