@@ -30,15 +30,28 @@ export interface MessageProvider {
   send(message: OutboundMessage): Promise<SendResult>;
 }
 
-/** Records what would have been sent. Never logs the full number or the link token. */
+/**
+ * Stands in for WhatsApp/SMS. Keeps the most recent messages in memory so the optional dev inbox
+ * (DEV_INBOX=true) can show what patients would have received. Logs never include the full number
+ * or the body, because the body carries a link token.
+ */
 export class MockProvider implements MessageProvider {
-  readonly sent: OutboundMessage[] = [];
+  private static readonly KEEP = 500;
+  readonly sent: Array<OutboundMessage & { at: string }> = [];
 
   constructor(private readonly log: (msg: string) => void = () => undefined) {}
 
   async send(message: OutboundMessage): Promise<SendResult> {
-    this.sent.push(message);
+    this.sent.push({ ...message, at: new Date().toISOString() });
+    if (this.sent.length > MockProvider.KEEP) this.sent.shift();
     this.log(`mock ${message.channel} to ${message.to.slice(0, 5)}XXXXX${message.to.slice(-3)}`);
     return { ok: true, costPaise: COST_PAISE[message.channel] };
+  }
+
+  inboxFor(phone: string): Array<{ channel: Channel; body: string; at: string }> {
+    return this.sent
+      .filter((m) => m.to === phone)
+      .map(({ channel, body, at }) => ({ channel, body, at }))
+      .reverse();
   }
 }

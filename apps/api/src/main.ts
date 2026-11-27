@@ -21,11 +21,14 @@ async function main(): Promise<void> {
 
   const rateLimitRedis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : undefined;
   rateLimitRedis?.on('error', (err) => console.error('redis (rate limit) error', err.message));
-  const { app, deps } = await buildApp({ config, db, bus, redis: rateLimitRedis });
+  let logInfo: (m: string) => void = () => undefined;
+  const provider = new MockProvider((m) => logInfo(m));
+  const { app, deps } = await buildApp({ config, db, bus, redis: rateLimitRedis, inbox: provider });
+  logInfo = (m) => app.log.info(m);
   if (!config.REDIS_URL) app.log.warn('REDIS_URL not set: live updates only reach screens on this instance');
 
   const stopWorker = config.MESSAGE_WORKER
-    ? startMessageWorker(deps, new MockProvider((m) => app.log.info(m)))
+    ? startMessageWorker(deps, provider)
     : async () => undefined;
 
   const stopGenerator = startSlotGenerator(deps);

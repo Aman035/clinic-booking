@@ -27,6 +27,8 @@ const EnvSchema = z.object({
   // Bookings per minute per IP. Generous on purpose (carrier-grade NAT); see lib/rate-limits.ts.
   RATE_LIMIT_BOOKINGS_PER_MIN: z.coerce.number().int().positive().default(300),
   LOG_LEVEL: z.string().default('info'),
+  // Demo only: exposes GET /dev/inbox, which shows mocked messages (and their links) by phone.
+  DEV_INBOX: bool(false),
 });
 
 export type Config = z.infer<typeof EnvSchema>;
