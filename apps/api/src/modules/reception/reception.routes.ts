@@ -13,6 +13,7 @@ import { manageUrl } from '../booking/booking.routes.js';
 import { bookSlot } from '../booking/booking.service.js';
 import { addLeave, getSchedule, replaceSchedule } from '../schedule/schedule.service.js';
 import { offerFreedSeat } from '../waitlist/waitlist.service.js';
+import { dayStats } from './stats.js';
 import type { StreamHub } from './stream-hub.js';
 
 declare module 'fastify' {
@@ -70,7 +71,8 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       listStaffAppointmentsForDay(deps.db, clinicId, from, to),
     ]);
 
-    return { clinic: clinic.rows[0], date, doctors: doctors.rows, slots: slots.rows, appointments };
+    const stats = await dayStats(deps.db, clinicId, from, to);
+    return { clinic: clinic.rows[0], date, doctors: doctors.rows, slots: slots.rows, appointments, stats };
   });
 
   /** Swaps the session for a short-lived ticket the browser can put in the SSE URL. */
@@ -132,7 +134,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
   app.post('/reception/appointments/:id/:action', async (req) => {
     const staff = staffOf(req);
     const { id, action } = z
-      .object({ id: Uuid, action: z.enum(['confirm', 'cancel', 'check_in', 'complete', 'no_show']) })
+      .object({ id: Uuid, action: z.enum(['confirm', 'cancel', 'check_in', 'call_in', 'complete', 'no_show']) })
       .parse(req.params);
     const { appointment } = await transition(deps, id, action, { actor: 'clinic', ...staff });
     return appointment;

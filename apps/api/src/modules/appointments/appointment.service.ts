@@ -8,7 +8,7 @@ import { audit } from '../audit/audit.js';
 import { offerFreedSeat } from '../waitlist/waitlist.service.js';
 
 export type Actor = 'patient' | 'clinic';
-export type Action = 'confirm' | 'cancel' | 'check_in' | 'complete' | 'no_show';
+export type Action = 'confirm' | 'cancel' | 'check_in' | 'call_in' | 'complete' | 'no_show';
 
 /**
  * Allowed transitions. Anything not listed is rejected. Repeating an action that has already
@@ -19,7 +19,8 @@ const TRANSITIONS: Record<Action, { from: AppointmentStatus[]; to: AppointmentSt
   confirm: { from: ['booked'], to: 'confirmed', actors: ['patient', 'clinic'] },
   cancel: { from: ['booked', 'confirmed'], to: 'cancelled', actors: ['patient', 'clinic'] },
   check_in: { from: ['booked', 'confirmed'], to: 'checked_in', actors: ['clinic'] },
-  complete: { from: ['checked_in'], to: 'completed', actors: ['clinic'] },
+  call_in: { from: ['checked_in'], to: 'in_consultation', actors: ['clinic'] },
+  complete: { from: ['checked_in', 'in_consultation'], to: 'completed', actors: ['clinic'] },
   no_show: { from: ['booked', 'confirmed'], to: 'no_show', actors: ['clinic'] },
 };
 
@@ -54,6 +55,8 @@ export async function transition(
               updated_at = now(),
               confirmed_at  = CASE WHEN $2 = 'confirmed'  THEN now() ELSE a.confirmed_at END,
               checked_in_at = CASE WHEN $2 = 'checked_in' THEN now() ELSE a.checked_in_at END,
+              called_in_at  = CASE WHEN $2 = 'in_consultation' THEN now() ELSE a.called_in_at END,
+              completed_at  = CASE WHEN $2 = 'completed'  THEN now() ELSE a.completed_at END,
               cancelled_at  = CASE WHEN $2 = 'cancelled'  THEN now() ELSE a.cancelled_at END,
               cancelled_by  = CASE WHEN $2 = 'cancelled'  THEN $4 ELSE a.cancelled_by END
          FROM slots s

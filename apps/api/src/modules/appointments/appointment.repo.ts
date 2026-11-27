@@ -13,6 +13,7 @@ export type AppointmentStatus =
   | 'booked'
   | 'confirmed'
   | 'checked_in'
+  | 'in_consultation'
   | 'completed'
   | 'no_show'
   | 'cancelled';
@@ -34,11 +35,12 @@ export interface StaffAppointment {
   createdAt: string;
   confirmedAt: string | null;
   checkedInAt: string | null;
+  calledInAt: string | null;
 }
 
 const STAFF_SELECT = `
   SELECT a.id, a.slot_id, a.doctor_id, a.clinic_id, a.status, a.source, a.visit_reason,
-         a.cancelled_by, a.created_at, a.confirmed_at, a.checked_in_at,
+         a.cancelled_by, a.created_at, a.confirmed_at, a.checked_in_at, a.called_in_at,
          p.name AS patient_name, p.phone AS patient_phone,
          s.starts_at, s.ends_at
     FROM appointments a
@@ -57,6 +59,7 @@ interface StaffRow {
   created_at: Date;
   confirmed_at: Date | null;
   checked_in_at: Date | null;
+  called_in_at: Date | null;
   patient_name: string;
   patient_phone: string;
   starts_at: Date;
@@ -80,6 +83,7 @@ function toStaff(r: StaffRow): StaffAppointment {
     createdAt: r.created_at.toISOString(),
     confirmedAt: r.confirmed_at?.toISOString() ?? null,
     checkedInAt: r.checked_in_at?.toISOString() ?? null,
+    calledInAt: r.called_in_at?.toISOString() ?? null,
   };
 }
 
