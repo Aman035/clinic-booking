@@ -31,6 +31,7 @@ export const STATUS_LABEL: Record<string, string> = {
   booked: 'Not confirmed',
   confirmed: 'Confirmed',
   checked_in: 'Checked in',
+  in_consultation: 'With doctor',
   completed: 'Done',
   no_show: 'No-show',
   cancelled: 'Cancelled',

@@ -7,6 +7,7 @@ import {
   type Board,
   type BoardSlot,
   type Doctor,
+  type DayStats,
   type ScheduleRule,
   type StaffAppointment,
 } from '../api';
@@ -297,6 +298,8 @@ function ClinicBoard({ session }: { session: StaffSession }) {
         </div>
       </dl>
 
+      <DayNumbers stats={board.stats} />
+
       <div className="grid-wrap">
         <table className="grid">
           <thead>
@@ -308,7 +311,9 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                 <th scope="col" key={d.id}>
                   {d.name}
                   <span className="muted small">{d.specialty}</span>
-                  {d.waiting ? <span className="waiting small">{d.waiting} on waitlist</span> : null}
+                  {d.waiting ? (
+                    <span className="waiting small">{d.waiting} on waitlist</span>
+                  ) : null}
                   <RunningLate doctor={d} />
                   <button className="linklike small" onClick={() => setHoursFor(d)}>
                     Hours and leave
@@ -364,6 +369,47 @@ function ClinicBoard({ session }: { session: StaffSession }) {
   );
 }
 
+/** The day's numbers behind the product goals. Wait time counts from slot start (or late arrival). */
+function DayNumbers({ stats }: { stats: DayStats }) {
+  const dash = (v: number | null, unit = '') => (v === null ? 'n/a' : `${v}${unit}`);
+  const rupees =
+    stats.messagePaisePerAppointment === null
+      ? 'n/a'
+      : `₹${(stats.messagePaisePerAppointment / 100).toFixed(2)}`;
+  return (
+    <dl className="tally tally--quiet" aria-label="Today's numbers">
+      <div>
+        <dt>Avg wait</dt>
+        <dd>{dash(stats.avgWaitMinutes, ' min')}</dd>
+      </div>
+      <div>
+        <dt>90% seen within</dt>
+        <dd>{dash(stats.p90WaitMinutes, ' min')}</dd>
+      </div>
+      <div>
+        <dt>Confirmed</dt>
+        <dd>{dash(stats.confirmedPct, '%')}</dd>
+      </div>
+      <div>
+        <dt>No-shows</dt>
+        <dd>{stats.noShows}</dd>
+      </div>
+      <div>
+        <dt>Cancelled by clinic</dt>
+        <dd>{stats.clinicCancellations}</dd>
+      </div>
+      <div>
+        <dt>Refilled from waitlist</dt>
+        <dd>{stats.waitlistFills}</dd>
+      </div>
+      <div>
+        <dt>Messages per appt</dt>
+        <dd>{rupees}</dd>
+      </div>
+    </dl>
+  );
+}
+
 function AppointmentChip({
   appt,
   flash,
@@ -413,6 +459,11 @@ function AppointmentChip({
           </button>
         )}
         {appt.status === 'checked_in' && (
+          <button disabled={busy} onClick={() => act('call_in')}>
+            Call in
+          </button>
+        )}
+        {(appt.status === 'checked_in' || appt.status === 'in_consultation') && (
           <button disabled={busy} onClick={() => act('complete')}>
             Done
           </button>

@@ -107,7 +107,13 @@ export interface Slot {
 }
 
 export type AppointmentStatus =
-  'booked' | 'confirmed' | 'checked_in' | 'completed' | 'no_show' | 'cancelled';
+  | 'booked'
+  | 'confirmed'
+  | 'checked_in'
+  | 'in_consultation'
+  | 'completed'
+  | 'no_show'
+  | 'cancelled';
 
 export interface PatientView {
   status: AppointmentStatus;
@@ -136,6 +142,19 @@ export interface StaffAppointment {
   createdAt: string;
   confirmedAt: string | null;
   checkedInAt: string | null;
+  calledInAt: string | null;
+}
+
+export interface DayStats {
+  appointments: number;
+  confirmedPct: number | null;
+  noShows: number;
+  clinicCancellations: number;
+  patientCancellations: number;
+  avgWaitMinutes: number | null;
+  p90WaitMinutes: number | null;
+  waitlistFills: number;
+  messagePaisePerAppointment: number | null;
 }
 
 export interface BoardSlot {
@@ -162,4 +181,5 @@ export interface Board {
   doctors: Doctor[];
   slots: BoardSlot[];
   appointments: StaffAppointment[];
+  stats: DayStats;
 }
