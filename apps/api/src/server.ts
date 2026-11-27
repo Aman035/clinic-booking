@@ -1,0 +1,84 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import cors from '@fastify/cors';
+import { ZodError } from 'zod';
+import type { Config } from './config.js';
+import type { Db } from './db/pool.js';
+import type { Deps } from './deps.js';
+import { AppError } from './lib/errors.js';
+import type { EventBus } from './lib/events.js';
+import { bookingRoutes } from './modules/booking/booking.routes.js';
+import { catalogRoutes } from './modules/catalog/catalog.routes.js';
+import { linksRoutes } from './modules/links/links.routes.js';
+import { receptionRoutes } from './modules/reception/reception.routes.js';
+import { StreamHub } from './modules/reception/stream-hub.js';
+
+export interface AppOptions {
+  config: Config;
+  db: Db;
+  bus: EventBus;
+  logger?: boolean;
+}
+
+export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance; deps: Deps; hub: StreamHub }> {
+  const app = Fastify({
+    logger:
+      opts.logger === false
+        ? false
+        : {
+            level: opts.config.LOG_LEVEL,
+            // Patient link tokens are bearer credentials; keep them out of access logs.
+            serializers: {
+              req: (req) => ({ method: req.method, url: req.url.replace(/\/links\/[^/?]+/, '/links/:token') }),
+            },
+          },
+    trustProxy: true,
+    bodyLimit: 16 * 1024,
+  });
+
+  const deps: Deps = { config: opts.config, db: opts.db, bus: opts.bus, log: app.log };
+  const hub = new StreamHub(opts.bus);
+
+  await app.register(cors, {
+    origin: opts.config.CORS_ORIGINS.split(',').map((s) => s.trim()),
+    methods: ['GET', 'POST', 'PUT'],
+    allowedHeaders: ['Content-Type', 'Idempotency-Key'],
+    maxAge: 600,
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof AppError) {
+      return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+    }
+    if (err instanceof ZodError) {
+      return reply.code(400).send({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'Invalid request',
+          issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        },
+      });
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) {
+      return reply
+        .code(status)
+        .send({ error: { code: 'VALIDATION_FAILED', message: (err as Error).message } });
+    }
+    req.log.error({ err }, 'unhandled error');
+    return reply.code(500).send({ error: { code: 'INTERNAL', message: 'Something went wrong' } });
+  });
+
+  app.get('/healthz', async () => {
+    await opts.db.query('SELECT 1');
+    return { ok: true, streams: hub.size };
+  });
+
+  // Each module is its own encapsulated plugin so hooks stay local to it.
+  await app.register(async (r) => catalogRoutes(r, deps));
+  await app.register(async (r) => bookingRoutes(r, deps));
+  await app.register(async (r) => linksRoutes(r, deps));
+  await app.register(async (r) => receptionRoutes(r, deps, hub));
+
+  app.addHook('onClose', async () => hub.close());
+  return { app, deps, hub };
+}
