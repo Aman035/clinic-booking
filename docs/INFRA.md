@@ -87,6 +87,11 @@ stays in the country. There is no need for multi-region active-active at this si
   always goes to the primary.
 - **Redis** for two things only: pub/sub fan-out of clinic events to every API instance, and a
   short-lived cache of slot lists. Losing Redis degrades live updates; it never loses data.
+- **Slot generator.** Slots are materialised from each doctor's weekly hours 14 days ahead, by an
+  hourly job that takes a Postgres advisory lock so only one instance runs it. At 4,500 doctors that
+  is ~125k slot rows a day, inserted with `ON CONFLICT DO NOTHING`; well within one batch per
+  doctor. Leave closes slots (they are never deleted, because cancelled appointments reference
+  them).
 - **Message queue and workers.** In this build the queue *is* a Postgres table claimed with
   `FOR UPDATE SKIP LOCKED`. That is the right call up to and well past 140k/day: one less system,
   and scheduling a message is part of the booking transaction. At 10x I would move dispatch to

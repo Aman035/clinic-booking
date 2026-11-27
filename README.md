@@ -70,15 +70,15 @@ make down
 |---|---|
 | Patient booking | http://localhost:8080 |
 | Receptionist board | http://localhost:8080/#/reception |
+| API health | http://localhost:3000/healthz |
 
 Receptionist demo logins, one per clinic: `reception@indiranagar.example`,
 `reception@koramangala.example`, `reception@whitefield.example`, password `clinic-demo-123`
 (set `SEED_STAFF_PASSWORD` to change it).
-| API health | http://localhost:3000/healthz |
 
 To see the live updates: sign in to the board as `reception@indiranagar.example` (Sunrise Family
-Clinic), pick tomorrow,
-then book or cancel from the patient app in another window. The board changes within a second.
+Clinic), pick tomorrow, then book or cancel from the patient app in another window. The board
+changes within a second.
 
 For hot reload during development: `make dev` (API on :3000, web on :5173).
 
@@ -101,9 +101,15 @@ For hot reload during development: `make dev` (API on :3000, web on :5173).
   saying so. Set a doctor's delay.
 - Everything patients do (book, confirm, cancel) appears on the board live.
 
-**Doctors** choose to overbook a slot by raising its `capacity` (`PUT /reception/slots/:id/capacity`,
-which refuses to go below seats already taken). There is no board control for it yet. The seed has
-Dr. Arjun Shetty taking two patients per morning slot.
+**Doctors' hours and leave** (set from the board by the receptionist)
+- Weekly hours per doctor (day, from, to, slot length, seats per slot). Slots are generated from
+  them 14 days ahead, hourly, by whichever API instance gets the lock. Changing hours closes empty
+  slots the new hours drop and never touches slots that have patients.
+- Leave closes the doctor's slots on those days before anyone can book them, and lists the
+  patients already booked so the receptionist can call them or cancel (which messages them).
+- Overbooking is the doctor's choice per block of hours, or per slot from the board (seats control,
+  which refuses to go below seats already taken). The seed has Dr. Arjun Shetty taking two patients
+  per morning slot.
 
 ## Architecture
 
@@ -162,12 +168,14 @@ erDiagram
   patients ||--o{ appointments : books
   appointments ||--|| appointment_links : "one link"
   appointments ||--o{ messages : "at most 3"
+  doctors ||--o{ doctor_schedules : "weekly hours"
+  doctors ||--o{ doctor_leave : "away on"
   clinics ||--o{ staff : employs
   staff ||--o{ audit_log : "acts in"
 ```
 
-The schema is in [`001_init.sql`](apps/api/src/db/migrations/001_init.sql). The parts that carry
-weight:
+The schema is in [`apps/api/src/db/migrations`](apps/api/src/db/migrations), starting with
+[`001_init.sql`](apps/api/src/db/migrations/001_init.sql). The parts that carry weight:
 
 | Table | Constraint | Why |
 |---|---|---|
@@ -178,6 +186,7 @@ weight:
 | `messages` | `UNIQUE (appointment_id, kind)` | One confirmation, one reminder, and one cancellation notice if the clinic cancels. Never more |
 | `staff_sessions` | `token_hash` stores SHA-256 only | Same reasoning as links |
 | `audit_log` | written in the same transaction as the change | The log and the data cannot disagree |
+| `slots` | `closed_at`, never deleted | Leave and schedule changes close slots; cancelled appointments still point at them |
 
 ## How the key flows work
 
@@ -196,7 +205,7 @@ sequenceDiagram
   API->>PG: key seen before? return that booking
   API->>PG: BEGIN
   API->>PG: upsert patient by phone
-  API->>PG: UPDATE slots SET booked_count = booked_count + 1<br/>WHERE id = $1 AND booked_count < capacity AND starts_at > now()
+  API->>PG: UPDATE slots SET booked_count = booked_count + 1<br/>WHERE id = $1 AND booked_count < capacity<br/>AND starts_at > now() AND closed_at IS NULL
   alt 0 rows updated
     API->>PG: ROLLBACK
     API-->>C: 409 SLOT_FULL
@@ -332,7 +341,7 @@ GST. A message that is mid-send when the appointment is cancelled is dropped, no
 |---|---|---|
 | **No-shows 22% to 12%** | Confirmation link plus a timed reminder. Cancelling is one tap, so people cancel instead of not turning up. Unconfirmed appointments stand out on the board so staff can call them | No-show rate per clinic per week; share of appointments confirmed; cancellations made more than 2h ahead |
 | **Average wait 55 to 30 min** | "Running late" set by the receptionist shows on the patient's link, so patients arrive later instead of waiting. Check-in timestamps make waits measurable for the first time | `checked_in_at` to consultation start (needs a "called in" event, see next steps); slot start vs check-in |
-| **Clinic cancellations 40/quarter to under 15** | Honestly, mostly not yet. This build makes it measurable (every cancellation records `cancelled_by`). The lever is doctor leave planning, so slots that will be cancelled are never opened, which is a next step | Count where `cancelled_by = 'clinic'`, per clinic per quarter |
+| **Clinic cancellations 40/quarter to under 15** | Leave is entered once and closes the doctor's slots before patients book them, so known absences stop turning into cancellations. When leave lands on existing bookings, the receptionist sees exactly who is affected, early. Every cancellation records `cancelled_by` | Count where `cancelled_by = 'clinic'` per clinic per quarter; how many days ahead leave is entered | Count where `cancelled_by = 'clinic'`, per clinic per quarter |
 | **App rating back to 4.2** | No install or login for the core jobs; fast pages; clear errors ("Someone just took 10:15. Pick another time.") | Store rating, and failed bookings or link errors per day |
 | **Booking screen under 2 s at peak** | Tiny static bundle on a CDN; one indexed query per slot list with a 5 s cache header; booking path never waits on messaging or fan-out | p95 of slot-list and booking latency during 9 to 11 a.m.; real-user page load timing |
 
@@ -354,11 +363,13 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | GET | `/auth/me` | staff | who am I, which clinic |
 | GET | `/reception/board?date=` | staff | doctors, slots, appointments for the day, for the staff member's clinic |
 | POST | `/reception/stream-ticket` | staff | one-minute ticket for the SSE URL |
-| GET | `/reception/stream?clinic=&ticket=` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated` |
+| GET | `/reception/stream?clinic=&ticket=` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated`, `board.changed` |
 | GET | `/reception/audit?appointmentId=` | staff | last 100 changes at this clinic: who, what, when |
 | POST | `/reception/bookings` | staff | phone booking, optional `reason` |
 | POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `complete`, `no_show` |
 | PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, applies to today only |
+| GET / PUT | `/reception/doctors/:id/schedule` | staff | weekly hours: `{ rules: [{ weekday, startTime, endTime, slotMinutes, capacity }] }` |
+| POST | `/reception/doctors/:id/leave` | staff | `{ startsOn, endsOn }`, closes slots, returns patients still booked |
 | PUT | `/reception/slots/:id/capacity` | staff | `{ "capacity": 2 }`, the doctor's overbooking choice. `409` below seats taken |
 | GET | `/healthz` | ops | checks the database |
 
@@ -392,7 +403,7 @@ apps/
       db/
         migrations/*.sql       forward-only SQL migrations
         migrate.ts             tiny migrator with an advisory lock
-        seed.ts                demo clinics and 7 days of slots (idempotent)
+        seed.ts                demo clinics, doctors' weekly hours, staff logins (idempotent)
       lib/                     errors, tokens, phone numbers, time zones, event bus
       modules/
         booking/               the seat claim and idempotency
@@ -402,6 +413,7 @@ apps/
         auth/                  staff sessions, SSE tickets
         audit/                 audit log writes
         reception/             board, phone booking, actions, SSE hub (all clinic-scoped)
+        schedule/              weekly hours to slots, leave, hourly generator
         messaging/             schedule plan, templates, provider, worker
     test/
       unit/                    pure logic
@@ -428,7 +440,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-72 tests (`make check` on 27 Nov 2026): 32 unit, 40 integration against real Postgres. The ones
+80 tests (`make check` on 27 Nov 2026): 36 unit, 44 integration against real Postgres. The ones
 that matter most:
 
 | Test | What it proves |
@@ -448,6 +460,8 @@ that matter most:
 | Reception routes without a session, or after logout | `401` |
 | 6 concurrent online bookings by one phone | exactly 3 succeed, 3 get `BOOKING_LIMIT` |
 | 22 sign-in attempts from one address | the 21st onwards get `429` |
+| Change a doctor's hours | empty slots outside the new hours close, booked ones stay, old hours reopen if restored |
+| Leave on a day with a booking | slots close, booking a closed slot gives `SLOT_CLOSED`, the patient is listed, the generator does not reopen it |
 | Audit log after a phone booking, patient confirm and clinic cancel | three entries, right actor and staff name |
 
 The load demo is different from the tests: it goes over real HTTP, through the full stack, with
@@ -464,7 +478,7 @@ API (`apps/api/.env.example`):
 | `CORS_ORIGINS` | Comma separated, e.g. `https://<user>.github.io` |
 | `PUBLIC_WEB_URL` | Base URL of the web app, used to build patient links |
 | `LINK_SECRET` | Long random string. Required in production. Rotating it voids all links |
-| `SEED_ON_START` | `true` to create demo clinics and staff, and top up 7 days of slots on boot |
+| `SEED_ON_START` | `true` to create the demo clinics, doctors' hours and staff logins on boot. Slots are generated from doctors' hours either way |
 | `RATE_LIMIT`, `RATE_LIMIT_BOOKINGS_PER_MIN` | per-IP limits on public endpoints (on, 300 bookings/min by default; compose raises it for the load demo) |
 | `SEED_STAFF_PASSWORD` | password for the seeded receptionist accounts (default `clinic-demo-123`) |
 | `MESSAGE_WORKER` | `false` to run an API instance without the message worker |
@@ -493,8 +507,8 @@ Left out on purpose to keep the build small and correct:
   or roles beyond receptionist.
 - **Real WhatsApp/SMS delivery.** The provider is a mock behind an interface; templates, cost
   tracking, retries and fallback are real.
-- **Doctor schedule management.** Slots come from the seed. A real system generates them from
-  each doctor's weekly schedule and leave.
+- **Holidays and one-off extra sessions.** Leave covers absences; a clinic-wide holiday calendar and
+  ad hoc extra hours are not built.
 - **Rescheduling, waitlists, payments, multiple languages.**
 - **Bot protection** (CAPTCHA or device checks) on public booking. Rate limits are in, but they
   slow a script down rather than stop it.
@@ -502,16 +516,13 @@ Left out on purpose to keep the build small and correct:
 
 ## What I would do next
 
-1. A board control for the doctor's per-slot capacity (the API exists).
-2. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
+1. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
    directly into filled slots.
-3. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
+2. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
    guessed.
-4. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
-   never opened.
-5. Hindi and regional-language templates and UI.
-6. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
-7. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
+3. Hindi and regional-language templates and UI.
+4. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+5. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
 
 ## Time
 
