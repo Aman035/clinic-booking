@@ -90,11 +90,13 @@ For hot reload during development: `make dev` (API on :3000, web on :5173).
 - One board per clinic per day: doctors as columns, time slots as rows, every appointment with its
   status, source (online or phone) and visit reason.
 - Book patients who phone in. The patient gets the same link by message as an online booking.
-- Check in, mark done, mark no-show, cancel. Set a doctor's delay.
+- Check in, mark done, mark no-show, cancel. If the clinic cancels, the patient gets a message
+  saying so. Set a doctor's delay.
 - Everything patients do (book, confirm, cancel) appears on the board live.
 
-**Doctors** set overbooking per slot (`capacity`). The seed has Dr. Arjun Shetty taking two
-patients per morning slot.
+**Doctors** choose to overbook a slot by raising its `capacity` (`PUT /reception/slots/:id/capacity`,
+which refuses to go below seats already taken). There is no board control for it yet. The seed has
+Dr. Arjun Shetty taking two patients per morning slot.
 
 ## Architecture
 
@@ -161,10 +163,10 @@ weight:
 | Table | Constraint | Why |
 |---|---|---|
 | `slots` | `CHECK (booked_count <= capacity)` | Overbooking is impossible even if code is wrong |
-| `appointments` | `UNIQUE (idempotency_key)` | A retried request cannot create a second booking |
+| `appointments` | `UNIQUE (idempotency_key)` + `request_hash` | A retried request cannot create a second booking, and a reused key with different details is rejected |
 | `appointments` | partial unique `(slot_id, patient_id) WHERE status <> 'cancelled'` | Same patient cannot take two seats in one overbooked slot |
 | `appointment_links` | `token_hash` stores SHA-256 only | A database leak does not leak working links |
-| `messages` | `UNIQUE (appointment_id, kind)` | One confirmation and one reminder, never more |
+| `messages` | `UNIQUE (appointment_id, kind)` | One confirmation, one reminder, and one cancellation notice if the clinic cancels. Never more |
 
 ## How the key flows work
 
@@ -213,7 +215,9 @@ retry of that booking. On the server:
 
 - Key seen before for the same slot: return the original booking and the same link (`200`,
   `replayed: true`).
-- Key seen before for a different slot: `422 IDEMPOTENCY_KEY_REUSED`.
+- Key seen before with a different slot or phone number: `422 IDEMPOTENCY_KEY_REUSED`. The web app
+  starts a new key if the patient corrects their number, so a typo never replays into the wrong
+  person's booking.
 - Two requests with the same key racing each other: one wins; the loser hits the unique constraint
   (or finds the seat gone), looks the key up, and returns the winner's booking. There is a test that
   fires 20 identical requests at once and checks that exactly one appointment exists.
@@ -269,14 +273,15 @@ at most a minute of staleness and never leaves wrong data on screen.
 ```mermaid
 flowchart LR
   B[Booking transaction] -->|schedules| M[(messages table)]
-  M -->|"due, claimed with<br/>FOR UPDATE SKIP LOCKED"| W[Worker on every API instance]
+  M -->|"due and appointment still live,<br/>claimed with FOR UPDATE SKIP LOCKED"| W[Worker on every API instance]
   W -->|WhatsApp utility template| OK[sent, cost recorded]
   W -->|failed| SMS[retry as SMS<br/>with backoff, max 3]
-  X[Cancellation] -->|marks pending as skipped| M
+  X[Cancellation] -->|"skips pending and in-flight;<br/>clinic cancel adds a notice"| M
 ```
 
-At most two messages per appointment. With current Indian prices that is ₹0.38 in the normal case
-and ₹0.78 in the worst case with SMS fallback, both with GST. The sourced prices are in
+Two messages per appointment, plus a cancellation notice if the clinic cancels. With current Indian
+prices that is ₹0.38 in the normal case and ₹0.78 in the worst case with SMS fallback, both with
+GST. A message that is mid-send when the appointment is cancelled is dropped, not retried. The sourced prices are in
 [INFRA.md, section 6](docs/INFRA.md#6-messaging-and-the-1-budget).
 
 ## Design decisions and trade-offs
@@ -287,7 +292,7 @@ and ₹0.78 in the worst case with SMS fallback, both with GST. The sourced pric
 | **Postgres as the message queue** | 140k messages/day is small. One less system to run, and scheduling is transactional with the booking | Polling every 2 s. At 10x, move dispatch to SQS/BullMQ (INFRA section 8) |
 | **Events published after commit, best effort** | Simple, and screens resync on reconnect and every 60 s | A dropped event shows up up to a minute late. A transactional outbox fixes this when it matters |
 | **SSE, not WebSockets** | Traffic is one way. SSE works through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
-| **Opaque HMAC-derived tokens, not JWTs** | Short enough for an SMS, revocable (row in DB), no data inside, rebuildable without storing | One DB lookup per link open. Trivial |
+| **Opaque HMAC-derived tokens, not JWTs** | Short enough for an SMS, no data inside, rebuildable without storing, and can be revoked server-side (`revoked_at`), which a JWT cannot. Nothing revokes them yet | One DB lookup per link open. Trivial |
 | **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links. Also keeps tokens out of web server logs | Uglier URLs (`/#/a/...`) |
 | **Preact in production, React in development** | Patient bundle goes from 73 KB to 12 KB gzipped. Matters on an ₹8,000 phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the build has been tested in the browser |
 | **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality. The design leans on size and tabular numbers instead |
@@ -304,7 +309,7 @@ and ₹0.78 in the worst case with SMS fallback, both with GST. The sourced pric
 | Never double-booked unless the doctor overbooks | Conditional `UPDATE` plus `CHECK` constraint; per-slot `capacity` for overbooking; proven by the load demo and tests |
 | Works on an ₹8,000 phone on patchy data | 12 KB JS, 2 KB CSS, no fonts, system UI. Timeouts and safe retries with idempotency keys. Receptionist code is a separate chunk patients never download |
 | Health data: links show the minimum | Link page shows clinic, doctor, time, status, actions. No name, phone, or reason. Tested: the view's keys are asserted exactly, and the reason is checked absent from views and messages |
-| Messaging under ₹1 per appointment | Max two utility messages, WhatsApp first; ₹0.38 normal, ₹0.78 worst case. Cost stored per message so it can be measured |
+| Messaging under ₹1 per appointment | Two utility messages, WhatsApp first; ₹0.38 normal, ₹0.78 worst case. Cost (before GST) stored per message so it can be measured |
 
 ## Goals: what moves each one, and what to watch
 
@@ -334,6 +339,7 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | POST | `/reception/bookings` | staff | phone booking, optional `reason` |
 | POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `complete`, `no_show` |
 | PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, applies to today only |
+| PUT | `/reception/slots/:id/capacity` | staff | `{ "capacity": 2 }`, the doctor's overbooking choice. `409` below seats taken |
 | GET | `/healthz` | ops | checks the database |
 
 Appointment states:
@@ -400,7 +406,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-53 tests (`make check` on 27 Nov 2026): 26 unit, 27 integration against real Postgres. The ones
+57 tests (`make check` on 27 Nov 2026): 26 unit, 31 integration against real Postgres. The ones
 that matter most:
 
 | Test | What it proves |
@@ -413,6 +419,9 @@ that matter most:
 | Patient link view | keys asserted exactly; name, phone and reason absent |
 | Message worker, 3 workers in parallel | each due message sent exactly once |
 | WhatsApp failure | retried as SMS with backoff |
+| Cancel while a message is mid-send | message dropped, not retried |
+| Clinic cancels | patient gets a cancellation notice, without the visit reason |
+| Reused idempotency key, different phone | rejected with `422` |
 
 The load demo is different from the tests: it goes over real HTTP, through the full stack, with
 the "freed slot" scenario from the brief (book, cancel, then 200 go for it).
@@ -443,11 +452,16 @@ Hosting plan: the web app is static and goes on GitHub Pages (hash routing means
 work without server rewrites). The API runs as one container on any host that runs Docker, with
 managed Postgres and Redis.
 
+> **A hosted demo holds only made-up data.** Staff routes have no login in this build (see Out of
+> scope), so anyone with the URL can read and change the reception board. Do not enter real
+> patient details there.
+
 ## Out of scope
 
 Left out on purpose to keep the build small and correct:
 
-- **Staff authentication and authorisation.** The reception routes are open. In production they
+- **Staff authentication and authorisation.** The reception routes are open, including to the
+  load demo, which reads the board to verify the result. In production they
   sit behind per-clinic staff login, scoped to that clinic, with an audit log.
 - **Real WhatsApp/SMS delivery.** The provider is a mock behind an interface; templates, cost
   tracking, retries and fallback are real.
@@ -460,15 +474,16 @@ Left out on purpose to keep the build small and correct:
 ## What I would do next
 
 1. Staff login and clinic scoping, with an audit log of every status change.
-2. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
+2. A board control for the doctor's per-slot capacity (the API exists).
+3. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
    directly into filled slots.
-3. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
+4. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
    guessed.
-4. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
+5. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
    never opened.
-5. Hindi and regional-language templates and UI.
-6. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
-7. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
+6. Hindi and regional-language templates and UI.
+7. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+8. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
 
 ## Time
 

@@ -119,7 +119,8 @@ sequenceDiagram
   `WHERE booked_count < capacity` is re-evaluated after each one commits.
 - A `CHECK (booked_count <= capacity)` constraint makes overbooking impossible at the schema level
   even if some future code path forgets the `WHERE`.
-- **Overbooking** is the same mechanism with `capacity > 1`, set per slot by the doctor.
+- **Overbooking** is the same mechanism with `capacity > 1`, set per slot through
+  `PUT /reception/slots/:id/capacity`, which cannot go below the seats already taken.
 - **Retries** carry an `Idempotency-Key` (unique column). A retried request returns the original
   booking and link instead of a second booking, including when the retry races the original.
 - **Hot slots at 10x.** Writers on one row queue for a few ms each, so even 1,000 people on one
@@ -245,11 +246,13 @@ Worst cases per appointment, with GST:
 | 1 WhatsApp fails, retried as SMS, plus reminder by SMS | (0.16 + 0.25 + 0.25) x 1.18 = **₹0.78** |
 
 All under ₹1, with room for one more reminder if no-show data shows it pays for itself. The cost
-of each sent message is stored on the row (`messages.cost_paise`), so cost per appointment is a
+of each sent message (before GST) is stored on the row (`messages.cost_paise`), so cost per appointment is a
 query, not a guess. The rules that keep it under budget:
 
-- Never more than two scheduled messages per appointment (unit tested).
-- Pending messages are skipped the moment an appointment is cancelled.
+- Never more than two scheduled messages per appointment (unit tested), plus one cancellation
+  notice when the clinic cancels: 3 x 0.16 x 1.18 = ₹0.57.
+- Pending and in-flight messages are skipped the moment an appointment is cancelled, and the
+  worker never sends for an appointment that is no longer live.
 - No marketing-category templates. The copy is strictly transactional, which keeps it in the
   utility category.
 
