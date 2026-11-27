@@ -45,6 +45,8 @@ async function loadLeave(q: Queryable, doctorId: string, from: string): Promise<
  * Slots that already have patients are never closed here; leave handles those explicitly.
  */
 async function syncDoctor(tx: PoolClient, d: DoctorContext): Promise<void> {
+  // Same lock replaceSchedule takes: a sync never works from rules that are being replaced.
+  await tx.query('SELECT 1 FROM doctors WHERE id = $1 FOR UPDATE', [d.doctorId]);
   const today = localDate(new Date(), d.timezone);
   const planned = expandSchedule(
     await loadRules(tx, d.doctorId),
@@ -59,6 +61,17 @@ async function syncDoctor(tx: PoolClient, d: DoctorContext): Promise<void> {
     `INSERT INTO slots (doctor_id, starts_at, ends_at, capacity)
      SELECT $1, * FROM unnest($2::timestamptz[], $3::timestamptz[], $4::smallint[])
      ON CONFLICT (doctor_id, starts_at) DO NOTHING`,
+    [d.doctorId, starts, planned.map((s) => s.endsAt), planned.map((s) => s.capacity)],
+  );
+  // Existing slots follow the hours too: an empty slot takes the new length and seats; a slot with
+  // patients only takes new seats, and never fewer than are booked. Hand-set seats are left alone.
+  await tx.query(
+    `UPDATE slots s SET ends_at = CASE WHEN s.booked_count = 0 THEN p.ends_at ELSE s.ends_at END,
+                        capacity = p.capacity
+       FROM unnest($2::timestamptz[], $3::timestamptz[], $4::smallint[]) AS p(starts_at, ends_at, capacity)
+      WHERE s.doctor_id = $1 AND s.starts_at = p.starts_at AND s.starts_at > now()
+        AND NOT s.capacity_overridden AND p.capacity >= s.booked_count
+        AND (s.capacity <> p.capacity OR (s.booked_count = 0 AND s.ends_at <> p.ends_at))`,
     [d.doctorId, starts, planned.map((s) => s.endsAt), planned.map((s) => s.capacity)],
   );
   await tx.query(
@@ -80,15 +93,26 @@ async function syncDoctor(tx: PoolClient, d: DoctorContext): Promise<void> {
  * instance does the work at a time; the others skip that round.
  */
 export async function generateAllSlots(db: Db): Promise<boolean> {
-  return withTx(db, async (tx) => {
-    const { rows: lock } = await tx.query<{ ok: boolean }>('SELECT pg_try_advisory_xact_lock(727002) AS ok');
+  // Session-level advisory lock on one connection; each doctor then syncs in its own short
+  // transaction, so one slow doctor never holds locks for the whole clinic network.
+  const lockClient = await db.connect();
+  try {
+    const { rows: lock } = await lockClient.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(727002) AS ok');
     if (!lock[0]!.ok) return false;
-    const { rows } = await tx.query<{ doctor_id: string; clinic_id: string; timezone: string }>(
-      `SELECT d.id AS doctor_id, d.clinic_id, c.timezone FROM doctors d JOIN clinics c ON c.id = d.clinic_id`,
-    );
-    for (const r of rows) await syncDoctor(tx, { doctorId: r.doctor_id, clinicId: r.clinic_id, timezone: r.timezone });
-    return true;
-  });
+    try {
+      const { rows } = await db.query<{ doctor_id: string; clinic_id: string; timezone: string }>(
+        `SELECT d.id AS doctor_id, d.clinic_id, c.timezone FROM doctors d JOIN clinics c ON c.id = d.clinic_id`,
+      );
+      for (const r of rows) {
+        await withTx(db, (tx) => syncDoctor(tx, { doctorId: r.doctor_id, clinicId: r.clinic_id, timezone: r.timezone }));
+      }
+      return true;
+    } finally {
+      await lockClient.query('SELECT pg_advisory_unlock(727002)');
+    }
+  } finally {
+    lockClient.release();
+  }
 }
 
 export function startSlotGenerator(deps: Deps, intervalMs = 60 * 60 * 1000): () => void {
@@ -120,11 +144,26 @@ export async function getSchedule(deps: Deps, staff: Staff, doctorId: string) {
   return { rules: await loadRules(deps.db, doctorId), leave: await loadLeave(deps.db, doctorId, today) };
 }
 
+/** Two blocks on the same weekday that overlap would produce overlapping slots. */
+export function findOverlap(rules: ScheduleRule[]): string | null {
+  const sorted = [...rules].sort((a, b) => a.weekday - b.weekday || a.startTime.localeCompare(b.startTime));
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]!;
+    const cur = sorted[i]!;
+    if (prev.weekday === cur.weekday && cur.startTime < prev.endTime) {
+      return `Hours overlap on day ${cur.weekday}: ${prev.startTime}-${prev.endTime} and ${cur.startTime}-${cur.endTime}`;
+    }
+  }
+  return null;
+}
+
 /** Replaces a doctor's weekly rules and re-syncs their future slots. */
 export async function replaceSchedule(deps: Deps, staff: Staff, doctorId: string, rules: ScheduleRule[]) {
+  const overlap = findOverlap(rules);
+  if (overlap) throw new AppError('VALIDATION_FAILED', overlap);
   await withTx(deps.db, async (tx) => {
     const d = await doctorInClinic(tx, doctorId, staff.clinicId);
-    // Serialise schedule edits for one doctor.
+    // Serialise schedule edits (and the generator) for one doctor.
     await tx.query('SELECT 1 FROM doctors WHERE id = $1 FOR UPDATE', [doctorId]);
     await tx.query('DELETE FROM doctor_schedules WHERE doctor_id = $1', [doctorId]);
     for (const r of rules) {
