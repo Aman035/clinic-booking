@@ -36,7 +36,7 @@ Peak math:
 ```mermaid
 flowchart LR
   subgraph Clients
-    P[Patient phone<br/>12 KB JS, static]
+    P[Patient phone<br/>13 KB JS, static]
     R[Receptionist screen<br/>SSE]
   end
 
@@ -75,7 +75,7 @@ stays in the country. There is no need for multi-region active-active at this si
 
 ### What each piece does
 
-- **Static web app on a CDN.** The patient pages are ~12 KB of gzipped JS plus 2 KB of CSS, no web
+- **Static web app on a CDN.** The patient pages are ~13 KB of gzipped JS plus 3 KB of CSS, no web
   fonts. The first load on 3G is dominated by one API call, not by assets.
 - **API.** Node/Fastify, stateless. Any instance can serve any request, including SSE. 3 instances
   of 1 to 2 vCPU are plenty for the peak; autoscale on p95 latency and CPU.
@@ -263,7 +263,7 @@ query, not a guess. The rules that keep it under budget:
 
 ## 7. The 2-second booking screen at peak
 
-- Static assets from a CDN, 12 KB JS gzipped (Preact runtime in production, React in dev).
+- Static assets from a CDN, 13 KB JS gzipped (Preact runtime in production, React in dev).
 - The slot list is one indexed query (`slots (doctor_id, starts_at)`), sent with
   `Cache-Control: max-age=5`, and can be served from Redis or the CDN edge at peak.
 - Nothing on the booking path waits for messaging or fan-out; those happen after commit.
