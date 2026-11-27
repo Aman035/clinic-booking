@@ -9,7 +9,10 @@ export type ErrorCode =
   | 'LINK_INVALID'
   | 'LINK_EXPIRED'
   | 'INVALID_TRANSITION'
-  | 'TOO_LATE';
+  | 'TOO_LATE'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'RATE_LIMITED';
 
 const STATUS: Record<ErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -22,6 +25,9 @@ const STATUS: Record<ErrorCode, number> = {
   LINK_EXPIRED: 410,
   INVALID_TRANSITION: 409,
   TOO_LATE: 409,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  RATE_LIMITED: 429,
 };
 
 export class AppError extends Error {

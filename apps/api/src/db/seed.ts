@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { localDate, zonedTime } from '../lib/time.js';
+import { hashPassword } from '../lib/passwords.js';
 import { createPool, type Db } from './pool.js';
 
 /**
@@ -24,6 +25,12 @@ const DOCTORS = [
   { id: 'd0c00000-0000-4000-8000-000000000005', clinicId: CLINICS[2]!.id, name: 'Dr. Sana Khan', specialty: 'ENT', capacity: 1 },
 ];
 
+/**
+ * One receptionist login per clinic: reception@<slug>.example. The password comes from
+ * SEED_STAFF_PASSWORD (demo default below). These are demo accounts for made-up clinics.
+ */
+const DEMO_STAFF_PASSWORD = process.env.SEED_STAFF_PASSWORD ?? 'clinic-demo-123';
+
 const SESSIONS = [
   { from: '09:00', to: '13:00', overbook: true },
   { from: '17:00', to: '20:00', overbook: false },
@@ -44,6 +51,17 @@ export async function seed(db: Db): Promise<void> {
       `INSERT INTO doctors (id, clinic_id, name, specialty) VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO NOTHING`,
       [d.id, d.clinicId, d.name, d.specialty],
+    );
+  }
+
+  for (const c of CLINICS) {
+    const email = `reception@${c.slug}.example`;
+    const exists = await db.query('SELECT 1 FROM staff WHERE lower(email) = $1', [email]);
+    if (exists.rowCount) continue;
+    await db.query(
+      `INSERT INTO staff (clinic_id, name, email, password_hash) VALUES ($1, $2, $3, $4)
+       ON CONFLICT DO NOTHING`,
+      [c.id, `${c.name} reception`, email, await hashPassword(DEMO_STAFF_PASSWORD)],
     );
   }
 

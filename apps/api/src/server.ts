@@ -6,6 +6,7 @@ import type { Db } from './db/pool.js';
 import type { Deps } from './deps.js';
 import { AppError } from './lib/errors.js';
 import type { EventBus } from './lib/events.js';
+import { authRoutes } from './modules/auth/auth.routes.js';
 import { bookingRoutes } from './modules/booking/booking.routes.js';
 import { catalogRoutes } from './modules/catalog/catalog.routes.js';
 import { linksRoutes } from './modules/links/links.routes.js';
@@ -26,9 +27,12 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
         ? false
         : {
             level: opts.config.LOG_LEVEL,
-            // Patient link tokens are bearer credentials; keep them out of access logs.
+            // Patient link tokens and stream tickets are credentials; keep them out of access logs.
             serializers: {
-              req: (req) => ({ method: req.method, url: req.url.replace(/\/links\/[^/?]+/, '/links/:token') }),
+              req: (req) => ({
+                method: req.method,
+                url: req.url.replace(/\/links\/[^/?]+/, '/links/:token').replace(/ticket=[^&]+/, 'ticket=redacted'),
+              }),
             },
           },
     trustProxy: true,
@@ -41,7 +45,7 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await app.register(cors, {
     origin: opts.config.CORS_ORIGINS.split(',').map((s) => s.trim()),
     methods: ['GET', 'POST', 'PUT'],
-    allowedHeaders: ['Content-Type', 'Idempotency-Key'],
+    allowedHeaders: ['Content-Type', 'Idempotency-Key', 'Authorization'],
     maxAge: 600,
   });
 
@@ -77,6 +81,7 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await app.register(async (r) => catalogRoutes(r, deps));
   await app.register(async (r) => bookingRoutes(r, deps));
   await app.register(async (r) => linksRoutes(r, deps));
+  await app.register(async (r) => authRoutes(r, deps));
   await app.register(async (r) => receptionRoutes(r, deps, hub));
 
   app.addHook('onClose', async () => hub.close());
