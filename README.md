@@ -100,7 +100,7 @@ For hot reload during development: `make dev` (API on :3000, web on :5173).
 - One board per clinic per day: doctors as columns, time slots as rows, every appointment with its
   status, source (online or phone) and visit reason.
 - Book patients who phone in. The patient gets the same link by message as an online booking.
-- Check in, mark done, mark no-show, cancel. If the clinic cancels, the patient gets a message
+- Check in, call in, mark done, mark no-show, cancel. If the clinic cancels, the patient gets a message
   saying so. Set a doctor's delay.
 - Everything patients do (book, confirm, cancel) appears on the board live.
 
@@ -356,14 +356,14 @@ GST. A message that is mid-send when the appointment is cancelled is dropped, no
 | Never double-booked unless the doctor overbooks | Conditional `UPDATE` plus `CHECK` constraint; per-slot `capacity` for overbooking; proven by the load demo and tests |
 | Works on an ₹8,000 phone on patchy data | 13 KB JS, 3 KB CSS, no fonts, system UI. Timeouts and safe retries with idempotency keys. Receptionist code is a separate chunk patients never download |
 | Health data: links show the minimum | Link page shows clinic, doctor, time, status, actions. No name, phone, or reason. Tested: the view's keys are asserted exactly, and the reason is checked absent from views and messages |
-| Messaging under ₹1 per appointment | Two utility messages, WhatsApp first; ₹0.38 normal, ₹0.78 worst case. Cost (before GST) stored per message so it can be measured |
+| Messaging under ₹1 per appointment | Two utility messages, WhatsApp first; ₹0.38 normal, ₹0.78 worst case. Cost (before GST) stored per message, and the board shows messaging spend per appointment for the day |
 
 ## Goals: what moves each one, and what to watch
 
 | Goal | What in this build moves it | Metric to watch |
 |---|---|---|
-| **No-shows 22% to 12%** | Confirmation link plus a timed reminder. Cancelling is one tap, so people cancel instead of not turning up, and the waitlist refills the seat. Unconfirmed appointments stand out on the board so staff can call them | No-show rate per clinic per week; share of appointments confirmed; cancellations made more than 2h ahead |
-| **Average wait 55 to 30 min** | "Running late" set by the receptionist shows on the patient's link, so patients arrive later instead of waiting. Check-in timestamps make waits measurable for the first time | `checked_in_at` to consultation start (needs a "called in" event, see next steps); slot start vs check-in |
+| **No-shows 22% to 12%** | Confirmation link plus a timed reminder. Cancelling is one tap, so people cancel instead of not turning up, and the waitlist refills the seat. Unconfirmed appointments stand out on the board so staff can call them | No-shows, % confirmed and seats refilled from the waitlist, on the board per day |
+| **Average wait 55 to 30 min** | "Running late" set by the receptionist shows on the patient's link, so patients arrive later instead of waiting. Check-in and call-in are one tap each on the board, so wait is measured, not guessed | Average and p90 wait on the board: called-in time minus slot start (or arrival, if late) |
 | **Clinic cancellations 40/quarter to under 15** | Leave is entered once and closes the doctor's slots before patients book them, so known absences stop turning into cancellations. When leave lands on existing bookings, the receptionist sees exactly who is affected, early. Every cancellation records `cancelled_by` | Count where `cancelled_by = 'clinic'` per clinic per quarter; how many days ahead leave is entered | Count where `cancelled_by = 'clinic'`, per clinic per quarter |
 | **App rating back to 4.2** | No install or login for the core jobs; fast pages; clear errors ("Someone just took 10:15. Pick another time.") | Store rating, and failed bookings or link errors per day |
 | **Booking screen under 2 s at peak** | Tiny static bundle on a CDN; one indexed query per slot list with a 5 s cache header; booking path never waits on messaging or fan-out | p95 of slot-list and booking latency during 9 to 11 a.m.; real-user page load timing |
@@ -387,12 +387,12 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | POST | `/auth/login` | staff | `{ email, password }` returns a session token (12 h) |
 | POST | `/auth/logout` | staff | revokes the session |
 | GET | `/auth/me` | staff | who am I, which clinic |
-| GET | `/reception/board?date=` | staff | doctors, slots, appointments for the day, for the staff member's clinic |
+| GET | `/reception/board?date=` | staff | doctors, slots, appointments and the day's numbers (wait, no-shows, cancellations, waitlist fills, message cost) for the staff member's clinic |
 | POST | `/reception/stream-ticket` | staff | one-minute ticket for the SSE URL |
 | GET | `/reception/stream?clinic=&ticket=` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated`, `board.changed` |
 | GET | `/reception/audit?appointmentId=` | staff | last 100 changes at this clinic: who, what, when |
 | POST | `/reception/bookings` | staff | phone booking, optional `reason` |
-| POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `complete`, `no_show` |
+| POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `call_in`, `complete`, `no_show` |
 | PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, applies to today only |
 | GET / PUT | `/reception/doctors/:id/schedule` | staff | weekly hours: `{ rules: [{ weekday, startTime, endTime, slotMinutes, capacity }] }` |
 | POST | `/reception/doctors/:id/leave` | staff | `{ startsOn, endsOn }`, closes slots, returns patients still booked |
@@ -410,6 +410,8 @@ stateDiagram-v2
   confirmed --> cancelled: patient or clinic
   booked --> checked_in: clinic
   confirmed --> checked_in: clinic
+  checked_in --> in_consultation: clinic (call in)
+  in_consultation --> completed: clinic
   checked_in --> completed: clinic
   booked --> no_show: clinic
   confirmed --> no_show: clinic
@@ -439,7 +441,7 @@ apps/
         catalog/               clinics, doctors, free slots
         auth/                  staff sessions, SSE tickets
         audit/                 audit log writes
-        reception/             board, phone booking, actions, SSE hub (all clinic-scoped)
+        reception/             board, day numbers, phone booking, actions, SSE hub (all clinic-scoped)
         schedule/              weekly hours to slots, leave, hourly generator
         waitlist/              join, offer freed seats, claim
         messaging/             schedule plan, templates, provider, worker
@@ -468,7 +470,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-88 tests (`make check` on 27 Nov 2026): 36 unit, 52 integration against real Postgres. The ones
+91 tests (`make check` on 27 Nov 2026): 37 unit, 54 integration against real Postgres. The ones
 that matter most:
 
 | Test | What it proves |
@@ -492,6 +494,7 @@ that matter most:
 | Leave on a day with a booking | slots close, booking a closed slot gives `SLOT_CLOSED`, the patient is listed, the generator does not reopen it |
 | Freed seat with 4 people waiting | 3 offers go out; when all 3 tap at once exactly 1 books, the others see `taken` |
 | Offer whose seat is taken before the message goes | message skipped, not sent |
+| Day numbers for a mixed day (confirmed, no-show, both kinds of cancellation, one called in late) | every figure exact, early arrival not counted as waiting |
 | Audit log after a phone booking, patient confirm and clinic cancel | three entries, right actor and staff name |
 
 The load demo is different from the tests: it goes over real HTTP, through the full stack, with
@@ -548,11 +551,9 @@ Left out on purpose to keep the build small and correct:
 
 ## What I would do next
 
-1. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
-   guessed.
-2. Hindi and regional-language templates and UI.
-3. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
-4. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
+1. Hindi and regional-language templates and UI.
+2. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+3. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
 
 ## Time
 

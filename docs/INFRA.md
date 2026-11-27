@@ -301,6 +301,11 @@ clinic hours. Close behind:
 | Postgres lock wait time on `slots` | Early sign of hot-slot contention |
 | Connected SSE screens per clinic | A clinic at zero during hours means their screen is down |
 
+Product metrics come straight from the data: the board's day numbers (wait, no-shows,
+cancellations by who, waitlist refills, message cost per appointment) are one query per clinic per
+day. At scale the same query feeds a nightly rollup table for cross-clinic dashboards, run against
+the read replica.
+
 Logs are structured JSON. Link tokens are scrubbed from request logs. Phone numbers are masked in
 messaging logs.
 
