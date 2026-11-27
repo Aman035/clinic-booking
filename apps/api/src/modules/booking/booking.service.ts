@@ -6,6 +6,7 @@ import { AppError } from '../../lib/errors.js';
 import { deriveLinkToken, hashToken } from '../../lib/tokens.js';
 import { getSlot, getStaffAppointment, type StaffAppointment } from '../appointments/appointment.repo.js';
 import { planMessages } from '../messaging/plan.js';
+import { audit } from '../audit/audit.js';
 import { publishAppointment, publishSlot } from '../appointments/appointment.events.js';
 
 export interface BookingInput {
@@ -15,6 +16,8 @@ export interface BookingInput {
   visitReason?: string | null;
   source: 'online' | 'phone';
   idempotencyKey?: string | null;
+  /** Set for phone bookings: the receptionist making it, limited to their own clinic. */
+  staff?: { staffId: string; clinicId: string };
 }
 
 export interface BookingResult {
@@ -84,11 +87,12 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
         AND d.id = s.doctor_id
         AND s.booked_count < s.capacity
         AND s.starts_at > now()
+        AND ($2::uuid IS NULL OR d.clinic_id = $2)
   RETURNING s.doctor_id, d.clinic_id, s.starts_at, s.ends_at`,
-    [input.slotId],
+    [input.slotId, input.staff?.clinicId ?? null],
   );
 
-  if (seat.rowCount === 0) throw await explainNoSeat(tx, input.slotId);
+  if (seat.rowCount === 0) throw await explainNoSeat(tx, input.slotId, input.staff?.clinicId);
   const slot = seat.rows[0]!;
 
   const appt = await tx.query<{ id: string }>(
@@ -110,6 +114,13 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
   const appointmentId = appt.rows[0]!.id;
 
   const linkToken = await createLink(deps, tx, appointmentId, slot.ends_at);
+  await audit(tx, {
+    clinicId: slot.clinic_id,
+    actor: input.staff ? { kind: 'staff', staffId: input.staff.staffId } : { kind: 'patient' },
+    action: 'appointment.booked',
+    appointmentId,
+    detail: { source: input.source },
+  });
   await scheduleMessages(tx, appointmentId, slot.starts_at);
 
   const appointment = (await getStaffAppointment(tx, appointmentId))!;
@@ -128,9 +139,13 @@ async function upsertPatient(tx: PoolClient, name: string, phone: string): Promi
   return rows[0]!.id;
 }
 
-async function explainNoSeat(tx: PoolClient, slotId: string): Promise<AppError> {
+async function explainNoSeat(tx: PoolClient, slotId: string, clinicScope?: string): Promise<AppError> {
   const slot = await getSlot(tx, slotId);
   if (!slot) return new AppError('NOT_FOUND', 'Slot not found');
+  if (clinicScope) {
+    const { rows } = await tx.query('SELECT clinic_id FROM doctors WHERE id = $1', [slot.doctorId]);
+    if (rows[0]?.clinic_id !== clinicScope) return new AppError('NOT_FOUND', 'Slot not found');
+  }
   if (new Date(slot.startsAt) <= new Date()) return new AppError('SLOT_IN_PAST', 'Slot has already started');
   return new AppError('SLOT_FULL', 'Slot is no longer available');
 }

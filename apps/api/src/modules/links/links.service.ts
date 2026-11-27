@@ -38,7 +38,7 @@ export async function viewByToken(deps: Deps, token: string): Promise<PatientVie
 
 export async function actByToken(deps: Deps, token: string, action: Extract<Action, 'confirm' | 'cancel'>): Promise<PatientView> {
   const appointmentId = await resolve(deps, token);
-  await transition(deps, appointmentId, action, 'patient');
+  await transition(deps, appointmentId, action, { actor: 'patient' });
   return loadPatientView(deps, appointmentId);
 }
 

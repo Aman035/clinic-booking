@@ -1,32 +1,51 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Deps } from '../../deps.js';
-import { RUNNING_LATE_TODAY } from '../appointments/appointment.repo.js';
+import { withTx } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
 import { dayRange } from '../../lib/time.js';
 import { IdempotencyKey, IndianMobile, IsoDate, PatientName, Uuid } from '../../lib/validation.js';
-import { listStaffAppointmentsForDay } from '../appointments/appointment.repo.js';
+import { listStaffAppointmentsForDay, RUNNING_LATE_TODAY } from '../appointments/appointment.repo.js';
 import { transition } from '../appointments/appointment.service.js';
-import { bookSlot } from '../booking/booking.service.js';
+import { audit } from '../audit/audit.js';
+import { authenticate, issueStreamTicket, verifyStreamTicket, type StaffPrincipal } from '../auth/auth.service.js';
 import { manageUrl } from '../booking/booking.routes.js';
+import { bookSlot } from '../booking/booking.service.js';
 import type { StreamHub } from './stream-hub.js';
 
+declare module 'fastify' {
+  interface FastifyRequest {
+    staff?: StaffPrincipal;
+  }
+}
+
+function staffOf(req: FastifyRequest): StaffPrincipal {
+  if (!req.staff) throw new AppError('UNAUTHORIZED', 'Please sign in');
+  return req.staff;
+}
+
 /**
- * The receptionist screen. Staff authentication is out of scope for this build (see README);
- * in production these routes sit behind clinic staff login and are scoped to the staff member's
- * clinic.
+ * The receptionist screen. Every route needs a staff session, and every query is scoped to the
+ * staff member's own clinic: the clinic comes from the session, never from the request.
  */
 export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub): void {
+  app.addHook('preHandler', async (req) => {
+    if (req.routeOptions.config && (req.routeOptions.config as { public?: boolean }).public) return;
+    const header = req.headers.authorization ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!token) throw new AppError('UNAUTHORIZED', 'Please sign in');
+    req.staff = await authenticate(deps, token);
+  });
+
   /** Everything the screen needs for one day, in one request. */
-  app.get('/reception/clinics/:clinicId/board', async (req) => {
-    const { clinicId } = z.object({ clinicId: Uuid }).parse(req.params);
+  app.get('/reception/board', async (req) => {
+    const { clinicId } = staffOf(req);
     const { date } = z.object({ date: IsoDate }).parse(req.query);
 
     const clinic = await deps.db.query(
       `SELECT id, slug, name, address, timezone FROM clinics WHERE id = $1`,
       [clinicId],
     );
-    if (!clinic.rows[0]) throw new AppError('NOT_FOUND', 'Clinic not found');
     const { from, to } = dayRange(date, clinic.rows[0].timezone);
 
     const [doctors, slots, appointments] = await Promise.all([
@@ -47,18 +66,21 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       listStaffAppointmentsForDay(deps.db, clinicId, from, to),
     ]);
 
-    return {
-      clinic: clinic.rows[0],
-      date,
-      doctors: doctors.rows,
-      slots: slots.rows,
-      appointments,
-    };
+    return { clinic: clinic.rows[0], date, doctors: doctors.rows, slots: slots.rows, appointments };
+  });
+
+  /** Swaps the session for a short-lived ticket the browser can put in the SSE URL. */
+  app.post('/reception/stream-ticket', async (req) => {
+    const { clinicId } = staffOf(req);
+    return { ticket: issueStreamTicket(deps.config.LINK_SECRET, clinicId), clinicId };
   });
 
   /** Live updates. The screen loads the board, then applies these events on top. */
-  app.get('/reception/clinics/:clinicId/stream', (req, reply) => {
-    const { clinicId } = z.object({ clinicId: Uuid }).parse(req.params);
+  app.get('/reception/stream', { config: { public: true } }, (req, reply) => {
+    const { clinic, ticket } = z.object({ clinic: Uuid, ticket: z.string().max(200) }).parse(req.query);
+    if (!verifyStreamTicket(deps.config.LINK_SECRET, ticket, clinic)) {
+      throw new AppError('UNAUTHORIZED', 'Stream ticket is invalid or expired');
+    }
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -69,12 +91,13 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       ...corsHeaders(req.headers.origin, deps.config.CORS_ORIGINS),
     });
     res.write('retry: 3000\n\n');
-    const remove = hub.add(clinicId, res);
+    const remove = hub.add(clinic, res);
     req.raw.on('close', remove);
   });
 
   /** Phone booking: the receptionist books on the patient's behalf; the patient gets the same link. */
   app.post('/reception/bookings', async (req, reply) => {
+    const staff = staffOf(req);
     const body = z
       .object({
         slotId: Uuid,
@@ -92,6 +115,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       visitReason: body.reason ?? null,
       source: 'phone',
       idempotencyKey,
+      staff,
     });
     reply.code(result.replayed ? 200 : 201);
     return {
@@ -102,51 +126,94 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
   });
 
   app.post('/reception/appointments/:id/:action', async (req) => {
+    const staff = staffOf(req);
     const { id, action } = z
       .object({ id: Uuid, action: z.enum(['confirm', 'cancel', 'check_in', 'complete', 'no_show']) })
       .parse(req.params);
-    const { appointment } = await transition(deps, id, action, 'clinic');
+    const { appointment } = await transition(deps, id, action, { actor: 'clinic', ...staff });
     return appointment;
   });
 
   /** The doctor's choice to overbook a slot. Cannot go below the seats already taken. */
   app.put('/reception/slots/:id/capacity', async (req) => {
+    const staff = staffOf(req);
     const { id } = z.object({ id: Uuid }).parse(req.params);
     const { capacity } = z.object({ capacity: z.number().int().min(1).max(10) }).parse(req.body);
-    const { rows } = await deps.db.query(
-      `UPDATE slots s SET capacity = $2
-         FROM doctors d
-        WHERE s.id = $1 AND d.id = s.doctor_id AND s.booked_count <= $2
-    RETURNING s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",
-              s.capacity, s.booked_count AS "bookedCount", d.clinic_id AS "clinicId"`,
-      [id, capacity],
-    );
-    const slot = rows[0];
-    if (!slot) {
-      const exists = await deps.db.query('SELECT 1 FROM slots WHERE id = $1', [id]);
-      if (!exists.rowCount) throw new AppError('NOT_FOUND', 'Slot not found');
-      throw new AppError('INVALID_TRANSITION', 'Capacity cannot be lower than seats already booked');
-    }
+
+    const slot = await withTx(deps.db, async (tx) => {
+      const { rows } = await tx.query(
+        `UPDATE slots s SET capacity = $2
+           FROM doctors d
+          WHERE s.id = $1 AND d.id = s.doctor_id AND d.clinic_id = $3 AND s.booked_count <= $2
+      RETURNING s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",
+                s.capacity, s.booked_count AS "bookedCount"`,
+        [id, capacity, staff.clinicId],
+      );
+      if (!rows[0]) {
+        const exists = await tx.query(
+          `SELECT 1 FROM slots s JOIN doctors d ON d.id = s.doctor_id WHERE s.id = $1 AND d.clinic_id = $2`,
+          [id, staff.clinicId],
+        );
+        if (!exists.rowCount) throw new AppError('NOT_FOUND', 'Slot not found');
+        throw new AppError('INVALID_TRANSITION', 'Capacity cannot be lower than seats already booked');
+      }
+      await audit(tx, {
+        clinicId: staff.clinicId,
+        actor: { kind: 'staff', staffId: staff.staffId },
+        action: 'slot.capacity',
+        detail: { slotId: id, capacity },
+      });
+      return rows[0];
+    });
+
     await deps.bus
-      .publish({ type: 'slot.updated', clinicId: slot.clinicId, slot })
+      .publish({ type: 'slot.updated', clinicId: staff.clinicId, slot })
       .catch((err) => deps.log.warn({ err }, 'failed to publish slot update'));
     return slot;
   });
 
   app.put('/reception/doctors/:id/running-late', async (req) => {
+    const staff = staffOf(req);
     const { id } = z.object({ id: Uuid }).parse(req.params);
     const { minutes } = z.object({ minutes: z.number().int().min(0).max(240) }).parse(req.body);
-    const { rows } = await deps.db.query(
-      `UPDATE doctors SET running_late_minutes = $2, running_late_set_at = now() WHERE id = $1
-       RETURNING id, clinic_id AS "clinicId", name, specialty, running_late_minutes AS "runningLateMinutes"`,
-      [id, minutes],
-    );
-    const doctor = rows[0];
-    if (!doctor) throw new AppError('NOT_FOUND', 'Doctor not found');
+
+    const doctor = await withTx(deps.db, async (tx) => {
+      const { rows } = await tx.query(
+        `UPDATE doctors SET running_late_minutes = $2, running_late_set_at = now()
+          WHERE id = $1 AND clinic_id = $3
+      RETURNING id, name, specialty, running_late_minutes AS "runningLateMinutes"`,
+        [id, minutes, staff.clinicId],
+      );
+      if (!rows[0]) throw new AppError('NOT_FOUND', 'Doctor not found');
+      await audit(tx, {
+        clinicId: staff.clinicId,
+        actor: { kind: 'staff', staffId: staff.staffId },
+        action: 'doctor.running_late',
+        detail: { doctorId: id, minutes },
+      });
+      return rows[0];
+    });
+
     await deps.bus
-      .publish({ type: 'doctor.updated', clinicId: doctor.clinicId, doctor })
+      .publish({ type: 'doctor.updated', clinicId: staff.clinicId, doctor })
       .catch((err) => deps.log.warn({ err }, 'failed to publish doctor update'));
     return doctor;
+  });
+
+  /** Recent changes at this clinic, newest first: who did what to which appointment. */
+  app.get('/reception/audit', async (req) => {
+    const { clinicId } = staffOf(req);
+    const { appointmentId } = z.object({ appointmentId: Uuid.optional() }).parse(req.query);
+    const { rows } = await deps.db.query(
+      `SELECT l.id, l.created_at AS "at", l.actor, st.name AS "staffName", l.action,
+              l.appointment_id AS "appointmentId", l.detail
+         FROM audit_log l LEFT JOIN staff st ON st.id = l.staff_id
+        WHERE l.clinic_id = $1 AND ($2::uuid IS NULL OR l.appointment_id = $2)
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT 100`,
+      [clinicId, appointmentId ?? null],
+    );
+    return rows;
   });
 }
 

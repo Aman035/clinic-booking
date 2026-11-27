@@ -4,6 +4,7 @@ import { withTx } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
 import { getStaffAppointment, type AppointmentStatus, type StaffAppointment } from './appointment.repo.js';
 import { publishAppointment, publishSlot } from './appointment.events.js';
+import { audit } from '../audit/audit.js';
 
 export type Actor = 'patient' | 'clinic';
 export type Action = 'confirm' | 'cancel' | 'check_in' | 'complete' | 'no_show';
@@ -26,6 +27,9 @@ export function canTransition(status: AppointmentStatus, action: Action, actor: 
   return t.actors.includes(actor) && t.from.includes(status);
 }
 
+/** Who is acting. Clinic staff are always scoped to their own clinic. */
+export type ActingAs = { actor: 'patient' } | { actor: 'clinic'; staffId: string; clinicId: string };
+
 export interface TransitionResult {
   appointment: StaffAppointment;
   changed: boolean;
@@ -35,13 +39,15 @@ export async function transition(
   deps: Deps,
   appointmentId: string,
   action: Action,
-  actor: Actor,
+  by: ActingAs,
 ): Promise<TransitionResult> {
+  const actor = by.actor;
+  const clinicScope = by.actor === 'clinic' ? by.clinicId : null;
   const t = TRANSITIONS[action];
   if (!t.actors.includes(actor)) throw new AppError('INVALID_TRANSITION', `${actor} cannot ${action}`);
 
   const result = await withTx(deps.db, async (tx) => {
-    const updated = await tx.query<{ slot_id: string; starts_at: Date }>(
+    const updated = await tx.query<{ slot_id: string; clinic_id: string; starts_at: Date }>(
       `UPDATE appointments a
           SET status = $2::appointment_status,
               updated_at = now(),
@@ -52,19 +58,30 @@ export async function transition(
          FROM slots s
         WHERE a.id = $1 AND s.id = a.slot_id AND a.status = ANY($3::appointment_status[])
           AND ($4 <> 'patient' OR s.starts_at > now())
-    RETURNING a.slot_id, s.starts_at`,
-      [appointmentId, t.to, t.from, actor],
+          AND ($5::uuid IS NULL OR a.clinic_id = $5)
+    RETURNING a.slot_id, a.clinic_id, s.starts_at`,
+      [appointmentId, t.to, t.from, actor, clinicScope],
     );
 
     if (updated.rowCount === 0) {
       const current = await getStaffAppointment(tx, appointmentId);
-      if (!current) throw new AppError('NOT_FOUND', 'Appointment not found');
+      // Another clinic's appointment looks exactly like a missing one.
+      if (!current || (clinicScope && current.clinicId !== clinicScope)) {
+        throw new AppError('NOT_FOUND', 'Appointment not found');
+      }
       if (current.status === t.to) return { appointment: current, changed: false };
       if (actor === 'patient' && new Date(current.startsAt) <= new Date()) {
         throw new AppError('TOO_LATE', 'This appointment has already started');
       }
       throw new AppError('INVALID_TRANSITION', `Cannot ${action} an appointment that is ${current.status}`);
     }
+
+    await audit(tx, {
+      clinicId: updated.rows[0]!.clinic_id,
+      actor: by.actor === 'clinic' ? { kind: 'staff', staffId: by.staffId } : { kind: 'patient' },
+      action: `appointment.${action}`,
+      appointmentId,
+    });
 
     if (t.to === 'cancelled') {
       await releaseSeat(tx, appointmentId, updated.rows[0]!.slot_id);
