@@ -27,6 +27,10 @@ const EnvSchema = z.object({
   // Bookings per minute per IP. Generous on purpose (carrier-grade NAT); see lib/rate-limits.ts.
   RATE_LIMIT_BOOKINGS_PER_MIN: z.coerce.number().int().positive().default(300),
   LOG_LEVEL: z.string().default('info'),
+  // How many proxies sit in front of the API. 0 means clients connect directly and
+  // X-Forwarded-For is ignored. Behind one load balancer (Render, Fly, an ALB) use 1. Trusting
+  // more hops than really exist lets clients fake their IP and dodge rate limits.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   // Demo only: exposes GET /dev/inbox, which shows mocked messages (and their links) by phone.
   DEV_INBOX: bool(false),
 });

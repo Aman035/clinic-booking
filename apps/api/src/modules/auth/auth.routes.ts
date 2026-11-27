@@ -1,18 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Deps } from '../../deps.js';
-import { AppError } from '../../lib/errors.js';
-import { authenticate, login, logout } from './auth.service.js';
+import type { StreamHub } from '../reception/stream-hub.js';
+import { authenticate, login, logout, sessionKeyOf } from './auth.service.js';
+import { bearerToken as bearer } from './bearer.js';
 import { limits } from '../../lib/rate-limits.js';
 
-function bearer(header: string | undefined): string {
-  const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token) throw new AppError('UNAUTHORIZED', 'Please sign in');
-  return token;
-}
 
 /** Staff sign-in. Patients never sign in: their link is their credential. */
-export function authRoutes(app: FastifyInstance, deps: Deps): void {
+export function authRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub): void {
   app.post('/auth/login', { config: { rateLimit: limits(deps.config).login } }, async (req) => {
     const { email, password } = z
       .object({ email: z.string().trim().max(200), password: z.string().max(200) })
@@ -21,7 +17,10 @@ export function authRoutes(app: FastifyInstance, deps: Deps): void {
   });
 
   app.post('/auth/logout', async (req, reply) => {
-    await logout(deps, bearer(req.headers.authorization));
+    const token = bearer(req.headers.authorization);
+    await logout(deps, token);
+    // Live streams of this session end now on this instance; others notice within a minute.
+    hub.closeSessions([sessionKeyOf(token)]);
     reply.code(204);
   });
 

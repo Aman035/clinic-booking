@@ -11,6 +11,7 @@ import { AppError } from './lib/errors.js';
 import { IndianMobile } from './lib/validation.js';
 import type { EventBus } from './lib/events.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
+import { activeSessions } from './modules/auth/auth.service.js';
 import { bookingRoutes } from './modules/booking/booking.routes.js';
 import { catalogRoutes } from './modules/catalog/catalog.routes.js';
 import { linksRoutes } from './modules/links/links.routes.js';
@@ -32,6 +33,14 @@ export interface AppOptions {
   logger?: boolean;
 }
 
+/** Link tokens, offer tokens, stream tickets and phone numbers never reach the access log. */
+export function redactUrl(url: string): string {
+  return url
+    .replace(/\/links\/[^/?]+/, '/links/:token')
+    .replace(/\/waitlist\/offers\/[^/?]+/, '/waitlist/offers/:token')
+    .replace(/([?&](?:ticket|phone)=)[^&]+/g, '$1redacted');
+}
+
 export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance; deps: Deps; hub: StreamHub }> {
   const app = Fastify({
     logger:
@@ -43,11 +52,12 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
             serializers: {
               req: (req) => ({
                 method: req.method,
-                url: req.url.replace(/\/links\/[^/?]+/, '/links/:token').replace(/ticket=[^&]+/, 'ticket=redacted'),
+                url: redactUrl(req.url),
               }),
             },
           },
-    trustProxy: true,
+    // Trust exactly the configured number of proxy hops, and no more (see TRUST_PROXY_HOPS).
+    trustProxy: (_address: string, hop: number) => hop < opts.config.TRUST_PROXY_HOPS,
     bodyLimit: 16 * 1024,
   });
 
@@ -106,7 +116,7 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await app.register(async (r) => bookingRoutes(r, deps));
   await app.register(async (r) => linksRoutes(r, deps));
   await app.register(async (r) => waitlistRoutes(r, deps));
-  await app.register(async (r) => authRoutes(r, deps));
+  await app.register(async (r) => authRoutes(r, deps, hub));
   await app.register(async (r) => receptionRoutes(r, deps, hub));
 
   if (opts.config.DEV_INBOX && opts.inbox) {
@@ -119,7 +129,18 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
     });
   }
 
+  // Every minute, end streams whose staff session was signed out or has expired.
+  const sessionSweep = setInterval(() => {
+    const keys = hub.sessionKeys();
+    if (keys.length === 0) return;
+    activeSessions(deps, keys)
+      .then((alive) => hub.closeSessions(keys.filter((k) => !alive.has(k))))
+      .catch((err) => app.log.warn({ err }, 'session sweep failed'));
+  }, 60_000);
+  sessionSweep.unref();
+
   app.addHook('onClose', async () => {
+    clearInterval(sessionSweep);
     hub.close();
     await background.drain();
   });

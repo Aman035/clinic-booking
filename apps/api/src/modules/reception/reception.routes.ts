@@ -8,7 +8,15 @@ import { IdempotencyKey, IndianMobile, IsoDate, PatientName, Uuid } from '../../
 import { listStaffAppointmentsForDay, RUNNING_LATE_TODAY } from '../appointments/appointment.repo.js';
 import { transition } from '../appointments/appointment.service.js';
 import { audit } from '../audit/audit.js';
-import { authenticate, issueStreamTicket, verifyStreamTicket, type StaffPrincipal } from '../auth/auth.service.js';
+import {
+  activeSessions,
+  authenticate,
+  issueStreamTicket,
+  sessionKeyOf,
+  verifyStreamTicket,
+  type StaffPrincipal,
+} from '../auth/auth.service.js';
+import { bearerToken } from '../auth/bearer.js';
 import { manageUrl } from '../booking/booking.routes.js';
 import { bookSlot } from '../booking/booking.service.js';
 import { addLeave, getSchedule, replaceSchedule } from '../schedule/schedule.service.js';
@@ -34,10 +42,7 @@ function staffOf(req: FastifyRequest): StaffPrincipal {
 export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub): void {
   app.addHook('preHandler', async (req) => {
     if (req.routeOptions.config && (req.routeOptions.config as { public?: boolean }).public) return;
-    const header = req.headers.authorization ?? '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-    if (!token) throw new AppError('UNAUTHORIZED', 'Please sign in');
-    req.staff = await authenticate(deps, token);
+    req.staff = await authenticate(deps, bearerToken(req.headers.authorization));
   });
 
   /** Everything the screen needs for one day, in one request. */
@@ -78,13 +83,15 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
   /** Swaps the session for a short-lived ticket the browser can put in the SSE URL. */
   app.post('/reception/stream-ticket', async (req) => {
     const { clinicId } = staffOf(req);
-    return { ticket: issueStreamTicket(deps.config.LINK_SECRET, clinicId), clinicId };
+    const key = sessionKeyOf(bearerToken(req.headers.authorization));
+    return { ticket: issueStreamTicket(deps.config.LINK_SECRET, clinicId, key), clinicId };
   });
 
   /** Live updates. The screen loads the board, then applies these events on top. */
-  app.get('/reception/stream', { config: { public: true } }, (req, reply) => {
-    const { clinic, ticket } = z.object({ clinic: Uuid, ticket: z.string().max(200) }).parse(req.query);
-    if (!verifyStreamTicket(deps.config.LINK_SECRET, ticket, clinic)) {
+  app.get('/reception/stream', { config: { public: true } }, async (req, reply) => {
+    const { clinic, ticket } = z.object({ clinic: Uuid, ticket: z.string().max(300) }).parse(req.query);
+    const sessionKey = verifyStreamTicket(deps.config.LINK_SECRET, ticket, clinic);
+    if (!sessionKey || !(await activeSessions(deps, [sessionKey])).has(sessionKey)) {
       throw new AppError('UNAUTHORIZED', 'Stream ticket is invalid or expired');
     }
     reply.hijack();
@@ -97,7 +104,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       ...corsHeaders(req.headers.origin, deps.config.CORS_ORIGINS),
     });
     res.write('retry: 3000\n\n');
-    const remove = hub.add(clinic, res);
+    const remove = hub.add(clinic, res, sessionKey);
     req.raw.on('close', remove);
   });
 
@@ -148,7 +155,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
 
     const slot = await withTx(deps.db, async (tx) => {
       const { rows } = await tx.query(
-        `UPDATE slots s SET capacity = $2
+        `UPDATE slots s SET capacity = $2, capacity_overridden = true
            FROM doctors d
           WHERE s.id = $1 AND d.id = s.doctor_id AND d.clinic_id = $3 AND s.booked_count <= $2
       RETURNING s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",

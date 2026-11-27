@@ -12,6 +12,8 @@ const HEARTBEAT_MS = 25_000;
  */
 export class StreamHub {
   private readonly clients = new Map<string, Set<ServerResponse>>();
+  /** Which staff session each open stream belongs to. */
+  private readonly sessions = new Map<ServerResponse, string>();
   private readonly heartbeat: NodeJS.Timeout;
 
   constructor(bus: EventBus) {
@@ -20,14 +22,27 @@ export class StreamHub {
     this.heartbeat.unref();
   }
 
-  add(clinicId: string, res: ServerResponse): () => void {
+  add(clinicId: string, res: ServerResponse, sessionKey: string): () => void {
     let set = this.clients.get(clinicId);
     if (!set) this.clients.set(clinicId, (set = new Set()));
     set.add(res);
+    this.sessions.set(res, sessionKey);
     return () => {
       set.delete(res);
+      this.sessions.delete(res);
       if (set.size === 0) this.clients.delete(clinicId);
     };
+  }
+
+  /** Session keys behind the streams open on this instance. */
+  sessionKeys(): string[] {
+    return [...new Set(this.sessions.values())];
+  }
+
+  /** Ends every stream that belongs to one of these sessions (signed out or expired). */
+  closeSessions(keys: Iterable<string>): void {
+    const dead = new Set(keys);
+    for (const [res, key] of this.sessions) if (dead.has(key)) res.end();
   }
 
   get size(): number {
@@ -40,6 +55,7 @@ export class StreamHub {
     clearInterval(this.heartbeat);
     for (const set of this.clients.values()) for (const res of set) res.end();
     this.clients.clear();
+    this.sessions.clear();
   }
 
   private broadcast(event: ClinicEvent): void {
