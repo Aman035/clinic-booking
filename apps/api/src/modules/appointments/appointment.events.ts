@@ -4,7 +4,7 @@ import { getSlot, type StaffAppointment } from './appointment.repo.js';
 /**
  * Publishing happens after commit and is best effort: the booking is already durable. If Redis
  * is down, screens miss a live update but resync on reconnect and on their periodic refresh.
- * See docs/INFRA.md for the transactional outbox we would add for guaranteed delivery.
+ * See docs/DESIGN.md (sections 7 and 8) for the transactional outbox we would add for guaranteed delivery.
  */
 export async function publishAppointment(deps: Deps, appointment: StaffAppointment): Promise<void> {
   await safely(deps, () =>

@@ -31,8 +31,9 @@ of 200, including queueing on one row lock. Your numbers will differ; the 1/199 
 |---|---|---|
 | ![Booking](docs/images/patient-booking.jpg) | ![Patient link](docs/images/patient-link.jpg) | ![Reception board](docs/images/reception-board.jpg) |
 
-The infrastructure design for the 18-month target (1,500 clinics, 1,000 bookings/min, 1,500 live
-screens) is in **[docs/INFRA.md](docs/INFRA.md)**.
+The system design, written as an HLD (requirements, estimations, API design, architecture,
+drawbacks, improvements) for the 18-month target of 1,500 clinics and 1,000 bookings a minute, is in
+**[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ---
 
@@ -89,7 +90,7 @@ updates again and the seat is free.
 | Never double-booked unless the doctor overbooks | One conditional `UPDATE` plus a `CHECK` constraint; per-slot `capacity` for overbooking. Proven by the load demo and concurrency tests |
 | Works on an ₹8,000 phone on patchy data | 13 KB of JS and 3 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
 | Health data: links show the minimum | The link page shows clinic, doctor, time, status and actions. No name, phone or reason. Tests assert the exact keys and check the reason never appears in views or messages |
-| Messaging under ₹1 per appointment | Two utility messages, WhatsApp first: ₹0.38 normally, ₹0.78 worst case with SMS fallback, both with GST. Sourced prices in [INFRA section 6](docs/INFRA.md#6-messaging-and-the-1-budget) |
+| Messaging under ₹1 per appointment | Two utility messages, WhatsApp first: ₹0.38 normally, ₹0.78 worst case with SMS fallback, both with GST. Sourced prices in [design 6.2](docs/DESIGN.md#62-messaging-and-the-1-budget) |
 
 ## Architecture
 
@@ -135,7 +136,7 @@ flowchart LR
 
 At the 18-month scale this becomes a CDN for the web app, 3+ API instances, PgBouncer, a read
 replica, Redis, and a proper queue for dispatch. The peak math, sizing and what breaks first at
-10x are in [docs/INFRA.md](docs/INFRA.md).
+10x are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Data model
 
@@ -207,7 +208,7 @@ or finds the seat gone, looks the key up, and returns the winner's booking. A te
 identical requests at once and checks exactly one appointment exists.
 
 Why this over check-then-insert, `SELECT FOR UPDATE`, seat rows, Redis locks or `SERIALIZABLE`:
-[INFRA section 3](docs/INFRA.md#3-never-double-book).
+[design 6.1](docs/DESIGN.md#61-never-double-book).
 
 ## The other key flows
 
@@ -283,7 +284,7 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 | Decision | Why | Cost / what I gave up |
 |---|---|---|
 | **Atomic conditional `UPDATE` with a counter** | One statement, no app-level locking, easy to reason about, backed by a `CHECK` | The counter must stay in sync with appointment rows. It is only touched in the same transaction, and tests assert `booked_count` equals live appointments after every concurrency run |
-| **Postgres as the message queue** | 140k messages/day is small. One less system to run, and scheduling is transactional with the booking | Polling every 2 s. At 10x, dispatch moves to SQS or BullMQ (INFRA section 8) |
+| **Postgres as the message queue** | 140k messages/day is small. One less system to run, and scheduling is transactional with the booking | Polling every 2 s. At 10x, dispatch moves to SQS or BullMQ ([design 8.1](docs/DESIGN.md#81-what-breaks-first-at-10x-10000-bookings-a-minute)) |
 | **Post-commit work is best effort** | Events and waitlist offers run after the response, tracked in memory and drained on graceful shutdown. Screens resync on reconnect and every 60 s | A crash right after a cancellation can lose that seat's waitlist offer, and a dropped event shows up to a minute late. A transactional outbox fixes both |
 | **SSE, not WebSockets** | Traffic is one way. SSE passes through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
 | **Opaque HMAC-derived link tokens, not JWTs** | Short enough for an SMS, no data inside, rebuildable without storing, and revocable server-side | One database lookup per link open. Trivial |
@@ -450,7 +451,7 @@ apps/
       router.ts                hash routing
       pages/                   Book, Manage (patient link), Offer (waitlist), Reception and Inbox (lazy)
 docs/
-  INFRA.md                     infrastructure design for the 18-month scale
+  DESIGN.md                    system design (HLD) for the 18-month scale
 ```
 
 Each API module is an encapsulated Fastify plugin. Services take their dependencies (`db`, `bus`,
@@ -518,5 +519,5 @@ Left out on purpose to keep the build small and correct:
 
 1. OTP on online booking, which closes the number-squatting gap above.
 2. Hindi and regional-language templates and UI.
-3. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+3. Outbox plus per-clinic Redis subscriptions ([design 8](docs/DESIGN.md#8-what-we-can-improve)).
 4. Offline-tolerant patient page: cache the last view so the slip opens with no signal.

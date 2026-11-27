@@ -3,7 +3,7 @@
  * API provider and a DLT-registered SMS provider behind the same interface.
  *
  * Costs are per message in paise, before 18% GST: a WhatsApp utility template at a typical BSP
- * rate and a DLT transactional SMS. Sources and dates are in docs/INFRA.md section 6; update them
+ * rate and a DLT transactional SMS. Sources and dates are in docs/DESIGN.md section 6.2; update them
  * there too.
  */
 export type Channel = 'whatsapp' | 'sms';
