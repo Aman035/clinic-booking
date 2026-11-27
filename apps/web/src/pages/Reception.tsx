@@ -125,6 +125,12 @@ function useBoard(clinicId: string, date: string) {
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    // The day's numbers are computed on the server; refresh them shortly after a burst of changes.
+    let numbersTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshNumbersSoon = () => {
+      clearTimeout(numbersTimer);
+      numbersTimer = setTimeout(reload, 1500);
+    };
     let closed = false;
 
     const connect = async () => {
@@ -163,6 +169,7 @@ function useBoard(clinicId: string, date: string) {
           appointment: StaffAppointment;
         };
         upsertAppointment(appointment);
+        refreshNumbersSoon();
         markChanged(appointment.id);
       });
       es.addEventListener('board.changed', () => reload());
@@ -192,6 +199,7 @@ function useBoard(clinicId: string, date: string) {
       closed = true;
       es?.close();
       clearTimeout(retryTimer);
+      clearTimeout(numbersTimer);
       clearInterval(timer);
     };
   }, [clinicId, reload, upsertAppointment]);
