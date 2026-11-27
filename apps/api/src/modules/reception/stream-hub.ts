@@ -1,0 +1,55 @@
+import type { ServerResponse } from 'node:http';
+import type { ClinicEvent, EventBus } from '../../lib/events.js';
+
+const HEARTBEAT_MS = 25_000;
+
+/**
+ * Holds the receptionist SSE connections on this instance, grouped by clinic.
+ * One bus subscription per instance; events are routed locally by clinic id.
+ *
+ * At the 18-month target (1,500 screens) this is ~1,500 idle sockets spread over a few
+ * instances, which Node handles comfortably. The heartbeat keeps proxies from closing them.
+ */
+export class StreamHub {
+  private readonly clients = new Map<string, Set<ServerResponse>>();
+  private readonly heartbeat: NodeJS.Timeout;
+
+  constructor(bus: EventBus) {
+    bus.subscribe((event) => this.broadcast(event));
+    this.heartbeat = setInterval(() => this.ping(), HEARTBEAT_MS);
+    this.heartbeat.unref();
+  }
+
+  add(clinicId: string, res: ServerResponse): () => void {
+    let set = this.clients.get(clinicId);
+    if (!set) this.clients.set(clinicId, (set = new Set()));
+    set.add(res);
+    return () => {
+      set.delete(res);
+      if (set.size === 0) this.clients.delete(clinicId);
+    };
+  }
+
+  get size(): number {
+    let n = 0;
+    for (const s of this.clients.values()) n += s.size;
+    return n;
+  }
+
+  close(): void {
+    clearInterval(this.heartbeat);
+    for (const set of this.clients.values()) for (const res of set) res.end();
+    this.clients.clear();
+  }
+
+  private broadcast(event: ClinicEvent): void {
+    const set = this.clients.get(event.clinicId);
+    if (!set) return;
+    const frame = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const res of set) res.write(frame);
+  }
+
+  private ping(): void {
+    for (const set of this.clients.values()) for (const res of set) res.write(': ping\n\n');
+  }
+}
