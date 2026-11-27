@@ -52,8 +52,7 @@ describe('day stats', () => {
     }
     await processDueMessages(ctx.deps, new MockProvider()); // 4 confirmations sent
 
-    // P0: confirmed, checked in, called in 25 minutes after the slot started.
-    await transition(ctx.deps, ids[0]!, 'confirm', { actor: 'patient' });
+    // P0: checked in early, called in 25 minutes after the slot started.
     await transition(ctx.deps, ids[0]!, 'check_in', clinic);
     await transition(ctx.deps, ids[0]!, 'call_in', clinic);
     await ctx.db.query(
@@ -70,7 +69,6 @@ describe('day stats', () => {
     const stats = await dayStats(ctx.db, clinicId, from, to);
     expect(stats).toMatchObject({
       appointments: 2, // P0 and the no-show; cancellations do not count
-      confirmedPct: 50,
       noShows: 1,
       clinicCancellations: 1,
       patientCancellations: 1,

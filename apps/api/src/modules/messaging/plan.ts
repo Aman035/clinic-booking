@@ -2,7 +2,7 @@
  * Decides which messages an appointment gets. Pure, so it is unit tested directly.
  *
  * Budget: under Rs 1 per appointment. We send at most two utility messages:
- *   1. a booking confirmation with the confirm/cancel link, straight away
+ *   1. a booking confirmation with the link to cancel or pick another time, straight away
  *   2. one reminder, 24h before if there is time, otherwise 2h before
  * A reminder that would land within an hour of booking is skipped; the confirmation covers it.
  * A clinic-initiated cancellation adds one more notice (see appointment.service.ts).

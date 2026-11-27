@@ -22,11 +22,11 @@ function when(d: TemplateData): string {
 }
 
 export function bookingConfirmation(d: TemplateData): string {
-  return `Your appointment with ${d.doctorName} at ${d.clinicName} is booked for ${when(d)}. Confirm or cancel: ${d.link}`;
+  return `Your appointment with ${d.doctorName} at ${d.clinicName} is confirmed for ${when(d)}. To cancel or pick another time: ${d.link}`;
 }
 
 export function reminder(d: TemplateData): string {
-  return `Reminder: ${d.doctorName} at ${d.clinicName}, ${when(d)}. Please confirm, or cancel so someone else can have the slot: ${d.link}`;
+  return `Reminder: ${d.doctorName} at ${d.clinicName}, ${when(d)}. Can't make it? Cancel or pick another time so someone else can have the slot: ${d.link}`;
 }
 
 export function cancellation(d: TemplateData): string {

@@ -149,7 +149,7 @@ describe('clinic scoping', () => {
 });
 
 describe('audit log', () => {
-  it('records who booked, changed and cancelled', async () => {
+  it('records who booked and who cancelled', async () => {
     const { slotId, clinicId } = await makeSlot(ctx.db);
     const { staff, headers } = await signIn(clinicId);
 
@@ -159,15 +159,15 @@ describe('audit log', () => {
       headers,
       payload: { slotId, name: 'Ravi', phone: '9812345670' },
     });
-    const token = new URL(booked.json().manageUrl.replace('#/', '')).pathname.split('/').pop();
-    await app.inject({ method: 'POST', url: `/links/${token}/confirm` });
-    await app.inject({ method: 'POST', url: `/reception/appointments/${booked.json().appointment.id}/cancel`, headers });
+    // The patient cancels from their link: logged as the patient, with no staff name.
+    const token = booked.json().manageUrl.split('/').pop();
+    await app.inject({ method: 'POST', url: `/links/${token}/cancel` });
 
     const log = (await app.inject({ method: 'GET', url: '/reception/audit', headers })).json();
+    const staffName = 'Staff ' + staff.email.match(/staff(\d+)/)![1];
     expect(log.map((e: { action: string; actor: string; staffName: string | null }) => [e.action, e.actor, e.staffName])).toEqual([
-      ['appointment.cancel', 'staff', 'Staff ' + staff.email.match(/staff(\d+)/)![1]],
-      ['appointment.confirm', 'patient', null],
-      ['appointment.booked', 'staff', 'Staff ' + staff.email.match(/staff(\d+)/)![1]],
+      ['appointment.cancel', 'patient', null],
+      ['appointment.booked', 'staff', staffName],
     ]);
   });
 });

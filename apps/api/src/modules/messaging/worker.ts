@@ -59,8 +59,8 @@ async function claimAppointmentMessages(deps: Deps): Promise<DueMessage[]> {
         SET status = 'sending', locked_at = now(), attempts = m.attempts + 1
        FROM due, appointments a, patients p, doctors d, clinics c, slots s, appointment_links l
       WHERE m.id = due.id AND a.id = m.appointment_id AND p.id = a.patient_id
-        -- never send "please confirm" for an appointment that is no longer live
-        AND (m.kind = 'cancellation' OR a.status IN ('booked', 'confirmed'))
+        -- never remind about an appointment that is no longer live
+        AND (m.kind = 'cancellation' OR a.status = 'booked')
         AND d.id = a.doctor_id AND c.id = a.clinic_id AND s.id = a.slot_id
         AND l.appointment_id = a.id
   RETURNING m.id, m.kind, m.channel, m.attempts, p.phone, c.name AS clinic_name,

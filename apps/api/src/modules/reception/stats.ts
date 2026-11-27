@@ -6,7 +6,6 @@ import type { Queryable } from '../../db/pool.js';
  */
 export interface DayStats {
   appointments: number;
-  confirmedPct: number | null;
   noShows: number;
   clinicCancellations: number;
   patientCancellations: number;
@@ -31,8 +30,6 @@ export async function dayStats(q: Queryable, clinicId: string, from: Date, to: D
      )
      SELECT
        count(*) FILTER (WHERE status <> 'cancelled')::int AS appointments,
-       round(100.0 * count(*) FILTER (WHERE confirmed_at IS NOT NULL AND status <> 'cancelled')
-             / nullif(count(*) FILTER (WHERE status <> 'cancelled'), 0))::int AS "confirmedPct",
        count(*) FILTER (WHERE status = 'no_show')::int AS "noShows",
        count(*) FILTER (WHERE status = 'cancelled' AND cancelled_by = 'clinic')::int AS "clinicCancellations",
        count(*) FILTER (WHERE status = 'cancelled' AND cancelled_by = 'patient')::int AS "patientCancellations",

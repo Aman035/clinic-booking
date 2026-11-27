@@ -163,7 +163,7 @@ async function enforcePatientLimit(tx: PoolClient, patientId: string): Promise<v
   const { rows } = await tx.query<{ n: number }>(
     `SELECT count(*)::int AS n
        FROM appointments a JOIN slots s ON s.id = a.slot_id
-      WHERE a.patient_id = $1 AND a.status IN ('booked', 'confirmed') AND s.starts_at > now()`,
+      WHERE a.patient_id = $1 AND a.status = 'booked' AND s.starts_at > now()`,
     [patientId],
   );
   if (rows[0]!.n >= MAX_UPCOMING_ONLINE_BOOKINGS) {

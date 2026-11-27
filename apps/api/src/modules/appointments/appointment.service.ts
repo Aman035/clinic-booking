@@ -8,20 +8,19 @@ import { audit } from '../audit/audit.js';
 import { offerFreedSeat } from '../waitlist/waitlist.service.js';
 
 export type Actor = 'patient' | 'clinic';
-export type Action = 'confirm' | 'cancel' | 'check_in' | 'call_in' | 'complete' | 'no_show';
+export type Action = 'cancel' | 'check_in' | 'call_in' | 'complete' | 'no_show';
 
 /**
  * Allowed transitions. Anything not listed is rejected. Repeating an action that has already
- * happened (confirm twice, cancel twice) is treated as success so retries on a flaky network are
+ * happened (cancel twice, check in twice) is treated as success so retries on a flaky network are
  * safe.
  */
 const TRANSITIONS: Record<Action, { from: AppointmentStatus[]; to: AppointmentStatus; actors: Actor[] }> = {
-  confirm: { from: ['booked'], to: 'confirmed', actors: ['patient', 'clinic'] },
-  cancel: { from: ['booked', 'confirmed'], to: 'cancelled', actors: ['patient', 'clinic'] },
-  check_in: { from: ['booked', 'confirmed'], to: 'checked_in', actors: ['clinic'] },
+  cancel: { from: ['booked'], to: 'cancelled', actors: ['patient', 'clinic'] },
+  check_in: { from: ['booked'], to: 'checked_in', actors: ['clinic'] },
   call_in: { from: ['checked_in'], to: 'in_consultation', actors: ['clinic'] },
   complete: { from: ['checked_in', 'in_consultation'], to: 'completed', actors: ['clinic'] },
-  no_show: { from: ['booked', 'confirmed'], to: 'no_show', actors: ['clinic'] },
+  no_show: { from: ['booked'], to: 'no_show', actors: ['clinic'] },
 };
 
 export function canTransition(status: AppointmentStatus, action: Action, actor: Actor): boolean {
@@ -53,7 +52,6 @@ export async function transition(
       `UPDATE appointments a
           SET status = $2::appointment_status,
               updated_at = now(),
-              confirmed_at  = CASE WHEN $2 = 'confirmed'  THEN now() ELSE a.confirmed_at END,
               checked_in_at = CASE WHEN $2 = 'checked_in' THEN now() ELSE a.checked_in_at END,
               called_in_at  = CASE WHEN $2 = 'in_consultation' THEN now() ELSE a.called_in_at END,
               completed_at  = CASE WHEN $2 = 'completed'  THEN now() ELSE a.completed_at END,

@@ -141,7 +141,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
   app.post('/reception/appointments/:id/:action', async (req) => {
     const staff = staffOf(req);
     const { id, action } = z
-      .object({ id: Uuid, action: z.enum(['confirm', 'cancel', 'check_in', 'call_in', 'complete', 'no_show']) })
+      .object({ id: Uuid, action: z.enum(['cancel', 'check_in', 'call_in', 'complete', 'no_show']) })
       .parse(req.params);
     const { appointment } = await transition(deps, id, action, { actor: 'clinic', ...staff });
     return appointment;

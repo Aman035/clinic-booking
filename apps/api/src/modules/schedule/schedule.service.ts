@@ -219,7 +219,7 @@ export async function addLeave(
       detail: { doctorId, startsOn, endsOn },
     });
     const all = await listStaffAppointmentsForDay(tx, staff.clinicId, range.from, range.to);
-    return all.filter((a) => a.doctorId === doctorId && (a.status === 'booked' || a.status === 'confirmed'));
+    return all.filter((a) => a.doctorId === doctorId && a.status === 'booked');
   });
   return { affected };
 }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
 import { bookSlot } from '../../src/modules/booking/booking.service.js';
-import { actByToken, viewByToken } from '../../src/modules/links/links.service.js';
+import { cancelByToken, viewByToken } from '../../src/modules/links/links.service.js';
 import { transition } from '../../src/modules/appointments/appointment.service.js';
 import { MockProvider } from '../../src/modules/messaging/provider.js';
 import { processDueMessages } from '../../src/modules/messaging/worker.js';
@@ -33,7 +33,7 @@ describe('patient links', () => {
     const view = await viewByToken(ctx.deps, linkToken);
 
     expect(Object.keys(view).sort()).toEqual(
-      ['canCancel', 'canConfirm', 'clinic', 'doctor', 'endsAt', 'startsAt', 'status', 'timezone'].sort(),
+      ['canCancel', 'clinic', 'doctor', 'endsAt', 'startsAt', 'status', 'timezone'].sort(),
     );
     const json = JSON.stringify(view);
     expect(json).not.toContain(REASON);
@@ -41,13 +41,13 @@ describe('patient links', () => {
     expect(json).not.toContain(phone(7).slice(3));
   });
 
-  it('confirms and cancels without login, and repeating an action is safe', async () => {
+  it('shows a booking as booked straight away and cancels without login, safely repeatable', async () => {
     const { linkToken, slotId } = await bookWithReason();
 
-    expect((await actByToken(ctx.deps, linkToken, 'confirm')).status).toBe('confirmed');
-    expect((await actByToken(ctx.deps, linkToken, 'confirm')).status).toBe('confirmed');
-    const cancelled = await actByToken(ctx.deps, linkToken, 'cancel');
-    expect(cancelled).toMatchObject({ status: 'cancelled', canConfirm: false, canCancel: false });
+    expect(await viewByToken(ctx.deps, linkToken)).toMatchObject({ status: 'booked', canCancel: true });
+    const cancelled = await cancelByToken(ctx.deps, linkToken);
+    expect(cancelled).toMatchObject({ status: 'cancelled', canCancel: false });
+    expect((await cancelByToken(ctx.deps, linkToken)).status).toBe('cancelled');
     expect(await slotState(ctx.db, slotId)).toEqual({ booked: 0, live: 0 });
   });
 
@@ -132,7 +132,7 @@ describe('messages', () => {
         WHERE appointment_id = $1 AND kind = 'booking_confirmation'`,
       [appointment.id],
     );
-    await actByToken(ctx.deps, linkToken, 'cancel');
+    await cancelByToken(ctx.deps, linkToken);
     const provider = new MockProvider();
 
     expect(await processDueMessages(ctx.deps, provider)).toBe(0);
