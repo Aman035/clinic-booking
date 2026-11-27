@@ -57,6 +57,19 @@ describe('HTTP API', () => {
     expect(await list()).toHaveLength(0);
   });
 
+  it('lets the clinic raise a slot capacity but not below seats taken', async () => {
+    const { slotId } = await makeSlot(ctx.db, { capacity: 1 });
+    await app.inject({ method: 'POST', url: '/bookings', payload: { slotId, name: 'A', phone: '9812345678' } });
+
+    const up = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, payload: { capacity: 2 } });
+    expect(up.json()).toMatchObject({ capacity: 2, bookedCount: 1 });
+    const second = await app.inject({ method: 'POST', url: '/bookings', payload: { slotId, name: 'B', phone: '9812345679' } });
+    expect(second.statusCode).toBe(201);
+
+    const down = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, payload: { capacity: 1 } });
+    expect(down.statusCode).toBe(409);
+  });
+
   it('validates input', async () => {
     const res = await app.inject({
       method: 'POST',

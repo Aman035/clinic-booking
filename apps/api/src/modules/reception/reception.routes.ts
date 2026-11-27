@@ -109,6 +109,30 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
     return appointment;
   });
 
+  /** The doctor's choice to overbook a slot. Cannot go below the seats already taken. */
+  app.put('/reception/slots/:id/capacity', async (req) => {
+    const { id } = z.object({ id: Uuid }).parse(req.params);
+    const { capacity } = z.object({ capacity: z.number().int().min(1).max(10) }).parse(req.body);
+    const { rows } = await deps.db.query(
+      `UPDATE slots s SET capacity = $2
+         FROM doctors d
+        WHERE s.id = $1 AND d.id = s.doctor_id AND s.booked_count <= $2
+    RETURNING s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",
+              s.capacity, s.booked_count AS "bookedCount", d.clinic_id AS "clinicId"`,
+      [id, capacity],
+    );
+    const slot = rows[0];
+    if (!slot) {
+      const exists = await deps.db.query('SELECT 1 FROM slots WHERE id = $1', [id]);
+      if (!exists.rowCount) throw new AppError('NOT_FOUND', 'Slot not found');
+      throw new AppError('INVALID_TRANSITION', 'Capacity cannot be lower than seats already booked');
+    }
+    await deps.bus
+      .publish({ type: 'slot.updated', clinicId: slot.clinicId, slot })
+      .catch((err) => deps.log.warn({ err }, 'failed to publish slot update'));
+    return slot;
+  });
+
   app.put('/reception/doctors/:id/running-late', async (req) => {
     const { id } = z.object({ id: Uuid }).parse(req.params);
     const { minutes } = z.object({ minutes: z.number().int().min(0).max(240) }).parse(req.body);
