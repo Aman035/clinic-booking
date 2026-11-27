@@ -2,6 +2,7 @@ import { loadConfig } from './config.js';
 import { migrate } from './db/migrate.js';
 import { createPool } from './db/pool.js';
 import { seed } from './db/seed.js';
+import { Redis } from 'ioredis';
 import { MemoryEventBus, RedisEventBus, type EventBus } from './lib/events.js';
 import { MockProvider } from './modules/messaging/provider.js';
 import { startMessageWorker } from './modules/messaging/worker.js';
@@ -17,7 +18,9 @@ async function main(): Promise<void> {
   await migrate(db);
   if (config.SEED_ON_START) await seed(db);
 
-  const { app, deps } = await buildApp({ config, db, bus });
+  const rateLimitRedis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : undefined;
+  rateLimitRedis?.on('error', (err) => console.error('redis (rate limit) error', err.message));
+  const { app, deps } = await buildApp({ config, db, bus, redis: rateLimitRedis });
   if (!config.REDIS_URL) app.log.warn('REDIS_URL not set: live updates only reach screens on this instance');
 
   const stopWorker = config.MESSAGE_WORKER
@@ -31,6 +34,7 @@ async function main(): Promise<void> {
     await stopWorker();
     await app.close();
     await bus.close();
+    rateLimitRedis?.disconnect();
     await db.end();
     process.exit(0);
   };

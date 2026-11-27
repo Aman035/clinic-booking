@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Deps } from '../../deps.js';
 import { IdempotencyKey, IndianMobile, PatientName, Uuid } from '../../lib/validation.js';
 import { bookSlot } from './booking.service.js';
+import { limits } from '../../lib/rate-limits.js';
 
 const Body = z.object({
   slotId: Uuid,
@@ -18,7 +19,7 @@ export function manageUrl(deps: Deps, token: string): string {
 
 /** Patient self-booking. Clients send an Idempotency-Key so a retry on bad network is safe. */
 export function bookingRoutes(app: FastifyInstance, deps: Deps): void {
-  app.post('/bookings', async (req, reply) => {
+  app.post('/bookings', { config: { rateLimit: limits(deps.config).booking } }, async (req, reply) => {
     const body = Body.parse(req.body);
     const idempotencyKey = IdempotencyKey.optional().parse(req.headers['idempotency-key']);
 

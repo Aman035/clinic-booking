@@ -1,5 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
+import type { Redis } from 'ioredis';
 import { ZodError } from 'zod';
 import type { Config } from './config.js';
 import type { Db } from './db/pool.js';
@@ -17,6 +19,8 @@ export interface AppOptions {
   config: Config;
   db: Db;
   bus: EventBus;
+  /** Shared store for rate limits across instances. Without it, limits are per instance. */
+  redis?: Redis;
   logger?: boolean;
 }
 
@@ -49,6 +53,14 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
     maxAge: 600,
   });
 
+  // Limits are declared per route (config.rateLimit). Nothing is limited by default.
+  await app.register(rateLimit, {
+    global: false,
+    redis: opts.redis,
+    nameSpace: 'clinic-rl:',
+    skipOnError: true, // if Redis is down, serve rather than fail closed
+  });
+
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
       return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
@@ -63,6 +75,9 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
       });
     }
     const status = (err as { statusCode?: number }).statusCode;
+    if (status === 429) {
+      return reply.code(429).send({ error: { code: 'RATE_LIMITED', message: 'Too many requests. Wait a moment and try again.' } });
+    }
     if (status && status < 500) {
       return reply
         .code(status)

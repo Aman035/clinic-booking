@@ -28,6 +28,12 @@ export interface BookingResult {
   replayed: boolean;
 }
 
+/**
+ * A patient booking online can hold at most this many upcoming appointments. Stops one person (or
+ * a script) from hoarding a doctor's morning. Receptionists booking by phone are not limited.
+ */
+export const MAX_UPCOMING_ONLINE_BOOKINGS = 3;
+
 /** Links stay valid until a day after the appointment, then stop working. */
 const LINK_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -64,7 +70,7 @@ export async function bookSlot(deps: Deps, input: BookingInput): Promise<Booking
     // In both cases the correct answer to the client is the original booking.
     const raced =
       isUniqueViolation(err, 'appointments_idempotency_key_key') ||
-      (err instanceof AppError && err.code === 'SLOT_FULL');
+      (err instanceof AppError && (err.code === 'SLOT_FULL' || err.code === 'BOOKING_LIMIT'));
     if (input.idempotencyKey && raced) {
       const replay = await findReplay(deps, input);
       if (replay) return replay;
@@ -78,6 +84,7 @@ export async function bookSlot(deps: Deps, input: BookingInput): Promise<Booking
 
 async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promise<BookingResult> {
   const patientId = await upsertPatient(tx, input.patientName, input.patientPhone);
+  if (input.source === 'online') await enforcePatientLimit(tx, patientId);
 
   const seat = await tx.query<{ doctor_id: string; clinic_id: string; starts_at: Date; ends_at: Date }>(
     `UPDATE slots s
@@ -137,6 +144,25 @@ async function upsertPatient(tx: PoolClient, name: string, phone: string): Promi
     [phone, name],
   );
   return rows[0]!.id;
+}
+
+/**
+ * The upsert above holds the patient's row lock until commit, so two concurrent bookings by the
+ * same phone are counted one after the other and cannot both slip under the limit.
+ */
+async function enforcePatientLimit(tx: PoolClient, patientId: string): Promise<void> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM appointments a JOIN slots s ON s.id = a.slot_id
+      WHERE a.patient_id = $1 AND a.status IN ('booked', 'confirmed') AND s.starts_at > now()`,
+    [patientId],
+  );
+  if (rows[0]!.n >= MAX_UPCOMING_ONLINE_BOOKINGS) {
+    throw new AppError(
+      'BOOKING_LIMIT',
+      `You already have ${MAX_UPCOMING_ONLINE_BOOKINGS} upcoming appointments. Cancel one to book another.`,
+    );
+  }
 }
 
 async function explainNoSeat(tx: PoolClient, slotId: string, clinicScope?: string): Promise<AppError> {

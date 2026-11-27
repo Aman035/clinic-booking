@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
-import { bookSlot, type BookingInput } from '../../src/modules/booking/booking.service.js';
+import { bookSlot, MAX_UPCOMING_ONLINE_BOOKINGS, type BookingInput } from '../../src/modules/booking/booking.service.js';
 import { transition } from '../../src/modules/appointments/appointment.service.js';
 import { createTestContext, makeSlot, phone, resetDb, slotState } from '../helpers.js';
 
@@ -75,6 +75,24 @@ describe('booking concurrency', () => {
   it('refuses slots that have already started', async () => {
     const { slotId } = await makeSlot(ctx.db, { startsInMinutes: -5 });
     expect(await codeOf(bookSlot(ctx.deps, input(slotId, 1)))).toBe('SLOT_IN_PAST');
+  });
+});
+
+describe('per-patient limit', () => {
+  it('caps upcoming online bookings per phone number, even when they race', async () => {
+    const slots = await Promise.all(Array.from({ length: 6 }, () => makeSlot(ctx.db)));
+    const outcomes = await Promise.all(
+      slots.map(({ slotId }) => codeOf(bookSlot(ctx.deps, input(slotId, 42)))),
+    );
+    expect(outcomes.filter((o) => o === 'OK')).toHaveLength(MAX_UPCOMING_ONLINE_BOOKINGS);
+    expect(outcomes.filter((o) => o === 'BOOKING_LIMIT')).toHaveLength(6 - MAX_UPCOMING_ONLINE_BOOKINGS);
+  });
+
+  it('does not limit receptionists booking by phone', async () => {
+    const slots = await Promise.all(Array.from({ length: 5 }, () => makeSlot(ctx.db)));
+    for (const { slotId } of slots) {
+      expect(await codeOf(bookSlot(ctx.deps, input(slotId, 43, { source: 'phone' })))).toBe('OK');
+    }
   });
 });
 

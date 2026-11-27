@@ -43,6 +43,19 @@ describe('staff sign-in', () => {
     expect((await app.inject({ method: 'GET', url: '/auth/me', headers })).statusCode).toBe(401);
   });
 
+  it('rate limits sign-in attempts from one address', async () => {
+    // Own app instance, so its in-memory limiter does not affect the other tests.
+    const { app: limited } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, logger: false });
+    const codes: number[] = [];
+    for (let i = 0; i < 22; i++) {
+      const res = await limited.inject({ method: 'POST', url: '/auth/login', payload: { email: 'x@x.example', password: 'nope' } });
+      codes.push(res.statusCode);
+    }
+    expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
+    expect(codes.at(-1)).toBe(429);
+    await limited.close();
+  });
+
   it('keeps every reception route behind a session', async () => {
     for (const [method, url] of [
       ['GET', `/reception/board?date=${today()}`],

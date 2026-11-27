@@ -22,6 +22,10 @@ const EnvSchema = z.object({
   LINK_SECRET: z.string().min(16).default('dev-only-link-secret-change-me'),
   MESSAGE_WORKER: bool(true),
   SEED_ON_START: bool(false),
+  // Per-IP request limits on public endpoints. Off only for local experiments.
+  RATE_LIMIT: bool(true),
+  // Bookings per minute per IP. Generous on purpose (carrier-grade NAT); see lib/rate-limits.ts.
+  RATE_LIMIT_BOOKINGS_PER_MIN: z.coerce.number().int().positive().default(300),
   LOG_LEVEL: z.string().default('info'),
 });
 

@@ -36,6 +36,8 @@ services:
       PUBLIC_WEB_URL: http://localhost:8080
       LINK_SECRET: local-compose-secret-not-for-production
       SEED_ON_START: "true"
+      # The load demo fires 200+ bookings from this one machine; let it run back to back.
+      RATE_LIMIT_BOOKINGS_PER_MIN: "5000"
     ports:
       - "3000:3000"
     depends_on:
