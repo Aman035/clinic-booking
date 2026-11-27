@@ -327,9 +327,6 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                   <th scope="col" key={d.id}>
                     {d.name}
                     <span className="muted small">{d.specialty}</span>
-                    {d.waiting ? (
-                      <span className="waiting small">{d.waiting} on waitlist</span>
-                    ) : null}
                     <RunningLate doctor={d} />
                     <button className="linklike small" onClick={() => setHoursFor(d)}>
                       Hours and leave
@@ -416,10 +413,6 @@ function DayNumbers({ stats }: { stats: DayStats }) {
       <div>
         <dt>Cancelled by clinic</dt>
         <dd>{stats.clinicCancellations}</dd>
-      </div>
-      <div>
-        <dt>Refilled from waitlist</dt>
-        <dd>{stats.waitlistFills}</dd>
       </div>
       <div>
         <dt>Messages per appt</dt>

@@ -248,8 +248,6 @@ legend + * { clear: both; }
 .time:hover { border-color: var(--brand); color: var(--brand); }
 .time[aria-pressed='true'] { background: var(--brand); border-color: var(--brand); color: #fff; }
 
-.waitlist { margin-top: 0.25rem; padding-top: 0.25rem; }
-.waitlist > p:first-child { color: var(--ink-2); }
 
 /* ---------- Status pills ---------- */
 
@@ -322,17 +320,6 @@ legend + * { clear: both; }
 .slip__doctor span, .slip__clinic span { display: block; font-weight: 400; font-size: 0.875rem; color: var(--ink-2); }
 .slip--cancelled .slip__time { color: var(--ink-3); text-decoration: line-through; text-decoration-thickness: 3px; }
 
-.offer {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 6px solid var(--brand);
-  border-radius: var(--r-lg);
-  padding: 1.25rem 1.35rem;
-  margin-bottom: 1.25rem;
-  box-shadow: var(--shadow-2);
-}
-.offer__time { font-size: 2.75rem; font-weight: 700; line-height: 1; margin: 0 0 0.35rem; letter-spacing: -0.035em; }
-.offer__day { font-weight: 600; color: var(--ink-2); }
 
 /* ---------- Mock inbox ---------- */
 
@@ -440,16 +427,6 @@ legend + * { clear: both; }
 .grid__time { width: 5.25rem; white-space: nowrap; font-weight: 600; color: var(--ink-2); background: var(--surface); }
 .grid tbody .grid__time { position: sticky; left: 0; z-index: 1; }
 .grid__past td, .grid__past .grid__time { background: #fafbfb; color: var(--ink-3); }
-.grid thead .waiting {
-  display: inline-block;
-  margin-top: 0.35rem;
-  padding: 0.05rem 0.5rem;
-  border-radius: 999px;
-  background: var(--amber-weak);
-  color: var(--amber);
-  font-weight: 650;
-  font-size: 0.75rem;
-}
 .late { display: flex; align-items: center; gap: 0.4rem; margin: 0.45rem 0 0; font-weight: 400; font-size: 0.8125rem; color: var(--ink-2); }
 .late select { margin: 0; padding: 0.2rem 1.6rem 0.2rem 0.45rem; width: auto; font-size: 0.8125rem; }
 

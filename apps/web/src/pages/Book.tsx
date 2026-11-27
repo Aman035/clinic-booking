@@ -169,7 +169,9 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
             </p>
           )}
           {!slots && <p className="muted">Loading times…</p>}
-          {slots?.length === 0 && <JoinWaitlist doctor={doctor} day={day} />}
+          {slots?.length === 0 && (
+            <p className="muted">No free times on this day. Try another day.</p>
+          )}
           <div className="times" role="group" aria-label="Time">
             {slots?.map((s) => (
               <button
@@ -285,68 +287,6 @@ function DetailsForm({
       )}
       <button className="btn btn--primary btn--wide" disabled={busy}>
         {busy ? 'Booking…' : `Book ${formatTime(slot.startsAt)}`}
-      </button>
-    </form>
-  );
-}
-
-/** Shown when a day is full. A freed seat is offered to the first people waiting, by message. */
-function JoinWaitlist({ doctor, day }: { doctor: Doctor; day: string }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [position, setPosition] = useState<number | null>(null);
-  useEffect(() => setPosition(null), [doctor.id, day]);
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api<{ position: number }>('/waitlist', {
-        method: 'POST',
-        body: { doctorId: doctor.id, date: day, name: form.get('name'), phone: form.get('phone') },
-        retry: true, // joining twice is harmless
-      });
-      setPosition(res.position);
-    } catch (err) {
-      const e = err as ApiError;
-      setError(
-        e.code === 'VALIDATION_FAILED'
-          ? 'Check your name and enter a 10 digit mobile number.'
-          : e.message,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (position !== null) {
-    return (
-      <p className="notice" role="status">
-        You're number {position} on the waitlist. If a time opens with {doctor.name} that day, we'll
-        send you a WhatsApp message with a link to book it.
-      </p>
-    );
-  }
-  return (
-    <form className="waitlist" onSubmit={submit}>
-      <p>No free times on this day. Join the waitlist and we'll message you if one opens up.</p>
-      <label>
-        Name
-        <input name="name" required maxLength={80} autoComplete="name" />
-      </label>
-      <label>
-        Mobile number
-        <input name="phone" required inputMode="tel" autoComplete="tel" placeholder="98123 45678" />
-      </label>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <button className="btn btn--primary btn--wide" disabled={busy}>
-        {busy ? 'Joining…' : 'Join the waitlist'}
       </button>
     </form>
   );

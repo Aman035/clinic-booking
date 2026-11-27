@@ -4,7 +4,6 @@ import { useRoute } from './router';
 import { Shell } from './components/Shell';
 import { BookPage } from './pages/Book';
 import { ManagePage } from './pages/Manage';
-import { OfferPage } from './pages/Offer';
 import './styles.css';
 
 // The receptionist screen is a separate chunk, so patients on slow phones never download it.
@@ -19,14 +18,6 @@ function App() {
     return (
       <Shell>
         <ManagePage token={manage[1]!} />
-      </Shell>
-    );
-
-  const offer = route.match(/^\/w\/([A-Za-z0-9_-]+)$/);
-  if (offer)
-    return (
-      <Shell>
-        <OfferPage token={offer[1]!} />
       </Shell>
     );
 

@@ -9,7 +9,7 @@ interface Message {
 
 /**
  * Demo only. Messaging is mocked, so this shows what a patient's phone would have received:
- * confirmations, reminders, waitlist offers, clinic cancellations. Needs DEV_INBOX=true on the API.
+ * confirmations, reminders and clinic cancellations. Needs DEV_INBOX=true on the API.
  */
 export default function InboxPage() {
   const [messages, setMessages] = useState<Message[] | null>(null);
