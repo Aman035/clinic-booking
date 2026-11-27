@@ -301,12 +301,12 @@ function ClinicBoard({ session }: { session: StaffSession }) {
               <dd>{counts.booked}</dd>
             </div>
             <div>
-              <dt>Seen</dt>
-              <dd>{counts.completed}</dd>
-            </div>
-            <div>
               <dt>Checked in</dt>
               <dd>{counts.checked_in}</dd>
+            </div>
+            <div>
+              <dt>Seen</dt>
+              <dd>{counts.completed}</dd>
             </div>
             <div>
               <dt>Cancelled</dt>
