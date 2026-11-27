@@ -2,6 +2,7 @@ import pino from 'pino';
 import { loadConfig } from '../src/config.js';
 import { createPool, type Db } from '../src/db/pool.js';
 import type { Deps } from '../src/deps.js';
+import { Background } from '../src/lib/background.js';
 import { MemoryEventBus, type ClinicEvent } from '../src/lib/events.js';
 import { hashPassword } from '../src/lib/passwords.js';
 
@@ -21,13 +22,23 @@ export function createTestContext(poolSize = 20): TestContext {
   const bus = new MemoryEventBus();
   const events: ClinicEvent[] = [];
   bus.subscribe((e) => events.push(e));
-  const deps: Deps = { config, db, bus, log: pino({ level: 'silent' }) };
-  return { deps, db, events, close: () => db.end() };
+  const log = pino({ level: 'silent' });
+  const deps: Deps = { config, db, bus, log, background: new Background(() => undefined) };
+  return {
+    deps,
+    db,
+    events,
+    close: async () => {
+      await deps.background.drain();
+      await db.end();
+    },
+  };
 }
 
-export async function resetDb(db: Db): Promise<void> {
+export async function resetDb(db: Db, background?: Background): Promise<void> {
+  await background?.drain();
   await db.query(
-    `TRUNCATE doctor_leave, doctor_schedules, audit_log, staff_sessions, staff, messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
+    `TRUNCATE waitlist_offers, waitlist_entries, doctor_leave, doctor_schedules, audit_log, staff_sessions, staff, messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
   );
 }
 

@@ -62,7 +62,7 @@ export async function bookSlot(deps: Deps, input: BookingInput): Promise<Booking
   try {
     const result = await withTx(deps.db, (tx) => bookInTx(deps, tx, input));
     // Fan-out is not on the response path: a slow Redis must not slow down bookings.
-    void afterCommit(deps, result.appointment);
+    deps.background.run(() => afterCommit(deps, result.appointment));
     return result;
   } catch (err) {
     // A concurrent request with the same idempotency key may have won the race. Either it
