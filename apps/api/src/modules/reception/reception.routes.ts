@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Deps } from '../../deps.js';
+import { RUNNING_LATE_TODAY } from '../appointments/appointment.repo.js';
 import { AppError } from '../../lib/errors.js';
 import { dayRange } from '../../lib/time.js';
 import { IdempotencyKey, IndianMobile, IsoDate, PatientName, Uuid } from '../../lib/validation.js';
@@ -30,8 +31,9 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
 
     const [doctors, slots, appointments] = await Promise.all([
       deps.db.query(
-        `SELECT id, name, specialty, running_late_minutes AS "runningLateMinutes"
-           FROM doctors WHERE clinic_id = $1 ORDER BY name`,
+        `SELECT d.id, d.name, d.specialty, ${RUNNING_LATE_TODAY} AS "runningLateMinutes"
+           FROM doctors d JOIN clinics c ON c.id = d.clinic_id
+          WHERE d.clinic_id = $1 ORDER BY d.name`,
         [clinicId],
       ),
       deps.db.query(
@@ -111,7 +113,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
     const { id } = z.object({ id: Uuid }).parse(req.params);
     const { minutes } = z.object({ minutes: z.number().int().min(0).max(240) }).parse(req.body);
     const { rows } = await deps.db.query(
-      `UPDATE doctors SET running_late_minutes = $2 WHERE id = $1
+      `UPDATE doctors SET running_late_minutes = $2, running_late_set_at = now() WHERE id = $1
        RETURNING id, clinic_id AS "clinicId", name, specialty, running_late_minutes AS "runningLateMinutes"`,
       [id, minutes],
     );

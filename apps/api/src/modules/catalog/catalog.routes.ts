@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Deps } from '../../deps.js';
+import { RUNNING_LATE_TODAY } from '../appointments/appointment.repo.js';
 import { AppError } from '../../lib/errors.js';
 import { dayRange } from '../../lib/time.js';
 import { IsoDate, Uuid } from '../../lib/validation.js';
@@ -18,8 +19,9 @@ export function catalogRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/clinics/:clinicId/doctors', async (req, reply) => {
     const { clinicId } = z.object({ clinicId: Uuid }).parse(req.params);
     const { rows } = await deps.db.query(
-      `SELECT id, name, specialty, running_late_minutes AS "runningLateMinutes"
-         FROM doctors WHERE clinic_id = $1 ORDER BY name`,
+      `SELECT d.id, d.name, d.specialty, ${RUNNING_LATE_TODAY} AS "runningLateMinutes"
+         FROM doctors d JOIN clinics c ON c.id = d.clinic_id
+        WHERE d.clinic_id = $1 ORDER BY d.name`,
       [clinicId],
     );
     reply.header('Cache-Control', 'public, max-age=60');

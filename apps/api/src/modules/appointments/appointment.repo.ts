@@ -1,5 +1,14 @@
 import type { Queryable } from '../../db/pool.js';
 
+/**
+ * A doctor's delay counts only on the clinic-local day it was set.
+ * Needs doctors aliased as d and clinics as c.
+ */
+export const RUNNING_LATE_TODAY = `CASE
+  WHEN d.running_late_set_at IS NOT NULL
+   AND (d.running_late_set_at AT TIME ZONE c.timezone)::date = (now() AT TIME ZONE c.timezone)::date
+  THEN d.running_late_minutes ELSE 0 END`;
+
 export type AppointmentStatus =
   | 'booked'
   | 'confirmed'

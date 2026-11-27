@@ -61,6 +61,20 @@ describe('patient links', () => {
     expect(err).toMatchObject({ code: 'LINK_EXPIRED' });
   });
 
+  it('shows a running-late notice only for appointments today', async () => {
+    const { linkToken, appointment } = await bookWithReason(); // 48h ahead
+    await ctx.db.query(
+      `UPDATE doctors SET running_late_minutes = 20, running_late_set_at = now() WHERE id = $1`,
+      [appointment.doctorId],
+    );
+    expect((await viewByToken(ctx.deps, linkToken)).doctor.runningLateMinutes).toBe(0);
+
+    await ctx.db.query(`UPDATE slots SET starts_at = now() + interval '1 minute', ends_at = now() + interval '16 minutes' WHERE id = $1`, [
+      appointment.slotId,
+    ]);
+    expect((await viewByToken(ctx.deps, linkToken)).doctor.runningLateMinutes).toBe(20);
+  });
+
   it('stores only a hash of the token', async () => {
     const { linkToken } = await bookWithReason();
     const { rows } = await ctx.db.query(`SELECT * FROM appointment_links`);

@@ -1,7 +1,7 @@
 import type { Deps } from '../../deps.js';
 import { AppError } from '../../lib/errors.js';
 import { hashToken, isWellFormedToken } from '../../lib/tokens.js';
-import type { AppointmentStatus } from '../appointments/appointment.repo.js';
+import { RUNNING_LATE_TODAY, type AppointmentStatus } from '../appointments/appointment.repo.js';
 import { canTransition, transition, type Action } from '../appointments/appointment.service.js';
 
 /**
@@ -46,7 +46,8 @@ async function loadPatientView(deps: Deps, appointmentId: string): Promise<Patie
   const { rows } = await deps.db.query(
     `SELECT a.status, s.starts_at, s.ends_at,
             c.name AS clinic_name, c.address AS clinic_address, c.timezone,
-            d.name AS doctor_name, d.specialty, d.running_late_minutes
+            d.name AS doctor_name, d.specialty, ${RUNNING_LATE_TODAY} AS running_late_minutes,
+            (s.starts_at AT TIME ZONE c.timezone)::date = (now() AT TIME ZONE c.timezone)::date AS is_today
        FROM appointments a
        JOIN slots s   ON s.id = a.slot_id
        JOIN doctors d ON d.id = a.doctor_id
@@ -63,7 +64,7 @@ async function loadPatientView(deps: Deps, appointmentId: string): Promise<Patie
     endsAt: r.ends_at.toISOString(),
     timezone: r.timezone,
     clinic: { name: r.clinic_name, address: r.clinic_address },
-    doctor: { name: r.doctor_name, specialty: r.specialty, runningLateMinutes: r.running_late_minutes },
+    doctor: { name: r.doctor_name, specialty: r.specialty, runningLateMinutes: r.is_today ? r.running_late_minutes : 0 },
     canConfirm: upcoming && canTransition(r.status, 'confirm', 'patient'),
     canCancel: upcoming && canTransition(r.status, 'cancel', 'patient'),
   };
