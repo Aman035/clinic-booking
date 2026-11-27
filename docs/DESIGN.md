@@ -25,7 +25,7 @@ A chain of clinics takes appointments online and over the phone. Too many patien
 waits are long, the clinic itself cancels too often, and the booking screen is slow at the morning
 rush. We need a booking system where:
 
-- patients book, confirm and cancel from a cheap phone on patchy data, without installing an app
+- patients book, get a confirmation and cancel from a cheap phone on patchy data, without installing an app
   or logging in, and phone bookings get exactly the same experience;
 - the receptionist's screen stays the single source of truth and updates live;
 - a slot is never double-booked unless the doctor chose to overbook it, even when hundreds of
@@ -45,9 +45,9 @@ It has to work at today's scale (400 clinics) and at 1,500 clinics in 18 months.
 |---|---|
 | F1 | Patients see a doctor's free slots for a day and book one with name and mobile number |
 | F2 | Receptionists book on behalf of patients who phone in |
-| F3 | Every patient gets a link (WhatsApp, SMS fallback) to confirm or cancel, with no app and no login |
+| F3 | Every booking is confirmed at once by WhatsApp (SMS fallback) with a link to cancel or book another time, with no app and no login. The booking is the confirmation; there is no second confirm step |
 | F4 | Patients get a reminder before the appointment |
-| F5 | Receptionists see the clinic's day live: bookings, confirmations, cancellations, as they happen |
+| F5 | Receptionists see the clinic's day live: bookings and cancellations, as they happen |
 | F6 | Receptionists check patients in, mark no-shows and cancel |
 | F7 | A doctor can choose to overbook a slot (more than one patient per slot) |
 | F8 | A cancelled seat becomes bookable again immediately |
@@ -102,7 +102,7 @@ interface), OTP verification of phone numbers, multiple languages.
 | Burst inside the peak | people pile in at 9:00 sharp: plan for 5x | **~85 / s** |
 | Read : write ratio | browsing clinics, doctors, a few slot lists per booking | **~10 : 1** |
 | Peak reads | 17 x 10, and 85 x 10 in a burst | **~170 / s, up to ~850 / s** |
-| Link opens | ~2 per appointment (confirm, then check before leaving) | **~140k / day** |
+| Link opens | ~2 per appointment (after the confirmation, again after the reminder) | **~140k / day** |
 | Messages | 2 per appointment, plus clinic-cancellation notices and waitlist offers | **~150k / day**, peaks of 30 to 50 / s when reminders cluster |
 | Live screens | 1,500 SSE connections | ~60 heartbeats / s, ~3 events per appointment: **~210k events / day** |
 
@@ -134,7 +134,7 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 
 - **REST over JSON**, resource-oriented, with one stream endpoint (SSE) for the live board.
 - **Idempotency everywhere it matters.** `POST /bookings` takes an `Idempotency-Key`; a retry
-  returns the original booking. Confirm and cancel are idempotent by design.
+  returns the original booking. Cancel is idempotent by design.
 - **Typed errors.** `{"error": {"code": "SLOT_FULL", "message": "..."}}`. Clients switch on the code,
   never on message text.
 - **Three kinds of caller, three credentials.** Patients: an opaque link token in the URL path
@@ -150,7 +150,6 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 | GET | `/doctors/:id/slots?date=` | patient | free slots for a day; `Cache-Control: max-age=5` |
 | POST | `/bookings` | patient | book a slot. `201`, `200` on replay, `409 SLOT_FULL` |
 | GET | `/links/:token` | patient | the minimal appointment view |
-| POST | `/links/:token/confirm` | patient | confirm (idempotent) |
 | POST | `/links/:token/cancel` | patient | cancel and free the seat (idempotent) |
 | POST | `/reception/bookings` | staff | phone booking |
 | GET | `/reception/board?date=` | staff | the whole day in one request |
@@ -208,7 +207,7 @@ flowchart LR
   SMS[SMS provider<br/>DLT]
 
   P --> CDN
-  P -->|book, confirm, cancel| LB
+  P -->|book, cancel| LB
   R -->|board, actions, SSE| LB
   LB --> A1 & A2 & A3
   A1 & A2 & A3 --> PGB --> PG
@@ -293,7 +292,7 @@ handles.
 appointment, link and scheduled messages, then commit. After commit, publish to Redis so every
 board updates. Details in [6.1](#61-never-double-book).
 
-**Confirm or cancel by link.** The link holds an opaque token. The API looks up its SHA-256,
+**Cancel by link.** The link holds an opaque token. The API looks up its SHA-256,
 checks expiry, and applies the action in one transaction. Cancel frees the seat, skips pending
 messages, and offers the seat to the waitlist.
 
@@ -359,7 +358,7 @@ Alternatives considered:
 
 ### 6.2 Messaging and the ₹1 budget
 
-Each appointment gets at most two utility messages: a confirmation with the confirm/cancel link
+Each appointment gets at most two utility messages: a confirmation with the link to cancel
 right away, and one reminder. A clinic cancellation adds a notice. WhatsApp utility template first,
 SMS as fallback.
 
@@ -480,7 +479,7 @@ clinic hours. Close behind:
 
 | Signal | Why |
 |---|---|
-| Confirm/cancel link failures (5xx, not 404/410) | Patients who cannot cancel become no-shows |
+| Patient link failures (5xx, not 404/410) | Patients who cannot cancel become no-shows |
 | Oldest pending message age | Reminders that go out late do nothing |
 | Message failure rate by channel | Provider outage or template rejection |
 | p95 latency of `POST /bookings` and the slot list | The 2-second goal |

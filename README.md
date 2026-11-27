@@ -1,7 +1,7 @@
 # Clinic booking
 
-Appointment booking for a network of clinics. Patients book online or over the phone, confirm
-or cancel from a link without an app or a login, and the receptionist's screen updates live as
+Appointment booking for a network of clinics. Patients book online or over the phone, get a
+confirmation with a link, and cancel from it without an app or a login, and the receptionist's screen updates live as
 it happens.
 
 It is built around one guarantee: **a slot is never double-booked unless the doctor chose to
@@ -84,13 +84,19 @@ updates again and the seat is free.
 
 | Directive | How |
 |---|---|
-| Confirm or cancel without the app or a login | The WhatsApp/SMS message carries a link to a small web page. The opaque token in the link is the credential |
+| Confirm or cancel without the app or a login | The booking is the confirmation: the patient gets it on WhatsApp/SMS straight away, with a link to a small web page where they can cancel or book another time. The opaque token in the link is the credential (see the assumption below) |
 | Works for patients booked over the phone | The receptionist books on the board; the patient gets the identical link and flow |
-| No extra work for staff; the screen is the source of truth | Patient bookings, confirmations and cancellations land on the board live. Staff do nothing to see them |
+| No extra work for staff; the screen is the source of truth | Patient bookings and cancellations land on the board live. Staff do nothing to see them |
 | Never double-booked unless the doctor overbooks | One conditional `UPDATE` plus a `CHECK` constraint; per-slot `capacity` for overbooking. Proven by the load demo and concurrency tests |
 | Works on an ₹8,000 phone on patchy data | 14 KB of JS and 4 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
 | Health data: links show the minimum | The link page shows clinic, doctor, time, status and actions. No name, phone or reason. Tests assert the exact keys and check the reason never appears in views or messages |
 | Messaging under ₹1 per appointment | Two utility messages, WhatsApp first: ₹0.38 normally, ₹0.78 worst case with SMS fallback, both with GST. Sourced prices in [design 6.2](docs/DESIGN.md#62-messaging-and-the-1-budget) |
+
+**Assumption.** The brief asks that a patient can "confirm or cancel" without the app or a login. I
+read "confirm" as the booking being confirmed: the booking itself is the confirmation, sent at once
+with the link. I deliberately did not add a second "confirm you're coming" step, because asking
+someone to confirm a booking they made seconds ago adds a tap and confuses more than it helps. If
+attendance confirmation were wanted, it would be one optional button in the day-before reminder.
 
 ## Architecture
 
@@ -105,7 +111,7 @@ flowchart LR
     direction TB
     CAT[catalog<br/>clinics, doctors, slots]
     BK[booking<br/>atomic seat claim]
-    LNK[links<br/>confirm / cancel by token]
+    LNK[links<br/>view / cancel by token]
     REC[reception<br/>board, actions, SSE hub]
     MSG[messaging worker<br/>SKIP LOCKED queue]
   end
@@ -212,7 +218,7 @@ Why this over check-then-insert, `SELECT FOR UPDATE`, seat rows, Redis locks or 
 
 ## The other key flows
 
-### Confirm or cancel without logging in
+### Cancel without logging in
 
 ```mermaid
 sequenceDiagram
@@ -221,11 +227,11 @@ sequenceDiagram
   participant API
   participant PG as Postgres
 
-  Note over P: WhatsApp: "...Confirm or cancel:<br/>https://.../#/a/k3J9xQ2mP8vL1nR5tY7wZa"
+  Note over P: WhatsApp: "...is confirmed for Mon 9:45 am.<br/>To cancel or pick another time: https://.../#/a/k3J9xQ2mP8vL1nR5tY7wZa"
   P->>W: open link
   W->>API: GET /links/k3J9xQ2mP8vL1nR5tY7wZa
   API->>PG: look up sha256(token), check expiry
-  API-->>W: clinic, doctor, time, status, canConfirm, canCancel
+  API-->>W: clinic, doctor, time, status, canCancel
   P->>W: tap "Cancel appointment", then "Yes, cancel it"
   W->>API: POST /links/:token/cancel
   API->>PG: status = cancelled, booked_count - 1,<br/>skip pending reminders (one transaction)
@@ -239,8 +245,8 @@ sequenceDiagram
 - Links expire a day after the appointment, and patients cannot cancel once it has started.
 - The token sits after `#`, so browsers never send it to the static web host. The API scrubs it
   from logs and sends `Cache-Control: no-store`.
-- Confirm and cancel are idempotent: confirming twice is fine, and cancelling twice gives back one
-  seat, not two.
+- Cancel is idempotent: cancelling twice gives back one seat, not two.
+- After cancelling, "Book another time" opens the booking page with the same doctor selected.
 
 ### Phone bookings
 
@@ -265,7 +271,7 @@ flowchart LR
   X[Cancellation] -->|"skips pending and in-flight;<br/>clinic cancel adds a notice"| M
 ```
 
-Each appointment gets a confirmation with its link right away and one reminder: 24 hours before,
+Each appointment gets its confirmation with the link right away and one reminder: 24 hours before,
 or 2 hours before for same-day bookings. If the clinic cancels, the patient also gets a notice. A
 message that is mid-send when the appointment is cancelled is dropped, not retried.
 
@@ -273,7 +279,7 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 
 | Goal | What moves it | Metric to watch |
 |---|---|---|
-| **No-shows 22% to 12%** | Confirmation link plus a timed reminder. Cancelling is one tap, so people cancel instead of not turning up, and the waitlist refills the seat. Unconfirmed appointments stand out on the board so staff can call them | No-shows, % confirmed and seats refilled from the waitlist, shown on the board per day |
+| **No-shows 22% to 12%** | The confirmation and a reminder the day before both carry a one-tap cancel, so people who can't come cancel instead of not turning up, and the waitlist refills the seat | No-shows and seats refilled from the waitlist, shown on the board per day; cancellations made more than 2 h ahead |
 | **Average wait 55 to 30 min** | "Running late", set by the receptionist, shows on the patient's link so they come later instead of waiting. Check-in and call-in are one tap each, so wait is measured, not guessed | Average and p90 wait on the board: call-in time minus slot start (or arrival, if late) |
 | **Clinic cancellations 40/quarter to under 15** | Leave is entered once and closes the doctor's slots before patients book them. When leave lands on existing bookings, the receptionist sees who is affected, early | Cancellations where `cancelled_by = 'clinic'`, per clinic per quarter |
 | **App rating back to 4.2** | No install or login for the core jobs, fast pages, plain errors ("Someone just took 10:15. Pick another time.") | Store rating; failed bookings and link errors per day |
@@ -324,7 +330,7 @@ a seat that sits empty while someone ignores a message. Offering to three and le
 guarantee pick the winner fills the seat faster with no new concurrency logic.
 
 **Call-in and the day's numbers.** Check-in, then call-in, then done, each timestamped. The board
-shows the numbers behind the goals for the day: average and p90 wait, % confirmed, no-shows,
+shows the numbers behind the goals for the day: average and p90 wait, no-shows,
 cancellations by the clinic, seats refilled from the waitlist, and messaging cost per appointment.
 
 **Mock phone inbox.** Messaging is mocked, so `#/inbox` shows what a number would have received,
@@ -372,7 +378,6 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | GET | `/doctors/:doctorId/slots?date=YYYY-MM-DD` | patient | free slots only, `Cache-Control: max-age=5` |
 | POST | `/bookings` | patient | `Idempotency-Key` header. `201`, or `200` on replay. `409 SLOT_FULL` / `SLOT_IN_PAST` / `SLOT_CLOSED` / `ALREADY_BOOKED` / `BOOKING_LIMIT` |
 | GET | `/links/:token` | patient | minimal view. `404 LINK_INVALID`, `410 LINK_EXPIRED` |
-| POST | `/links/:token/confirm` | patient | idempotent |
 | POST | `/links/:token/cancel` | patient | idempotent, frees the seat. `409 TOO_LATE` after start |
 | POST | `/waitlist` | patient | `{ doctorId, date, name, phone }`, returns your position |
 | GET | `/waitlist/offers/:token` | patient | `open`, `taken`, `expired` or `claimed` |
@@ -384,7 +389,7 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | POST | `/reception/stream-ticket` | staff | one-minute ticket for the SSE URL |
 | GET | `/reception/stream?clinic=&ticket=` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated`, `board.changed` |
 | POST | `/reception/bookings` | staff | phone booking, optional `reason` |
-| POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `call_in`, `complete`, `no_show` |
+| POST | `/reception/appointments/:id/:action` | staff | `cancel`, `check_in`, `call_in`, `complete`, `no_show` |
 | PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, today only |
 | GET / PUT | `/reception/doctors/:id/schedule` | staff | weekly hours: `{ rules: [{ weekday, startTime, endTime, slotMinutes, capacity }] }` |
 | POST | `/reception/doctors/:id/leave` | staff | `{ startsOn, endsOn }`, closes slots, returns patients still booked |
@@ -398,16 +403,12 @@ Appointment states:
 ```mermaid
 stateDiagram-v2
   [*] --> booked
-  booked --> confirmed: patient or clinic
   booked --> cancelled: patient or clinic
-  confirmed --> cancelled: patient or clinic
   booked --> checked_in: clinic
-  confirmed --> checked_in: clinic
   checked_in --> in_consultation: clinic (call in)
   in_consultation --> completed: clinic
   checked_in --> completed: clinic
   booked --> no_show: clinic
-  confirmed --> no_show: clinic
   cancelled --> [*]
   completed --> [*]
   no_show --> [*]
