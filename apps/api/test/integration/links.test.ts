@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
 import { bookSlot } from '../../src/modules/booking/booking.service.js';
 import { actByToken, viewByToken } from '../../src/modules/links/links.service.js';
+import { transition } from '../../src/modules/appointments/appointment.service.js';
 import { MockProvider } from '../../src/modules/messaging/provider.js';
 import { processDueMessages } from '../../src/modules/messaging/worker.js';
 import { createTestContext, makeSlot, phone, resetDb, slotState } from '../helpers.js';
@@ -96,7 +97,7 @@ describe('messages', () => {
     expect(msg?.body).not.toContain(REASON);
 
     const { rows } = await ctx.db.query(`SELECT status, cost_paise FROM messages WHERE kind = 'booking_confirmation'`);
-    expect(rows[0]).toEqual({ status: 'sent', cost_paise: 12 });
+    expect(rows[0]).toEqual({ status: 'sent', cost_paise: 16 });
   });
 
   it('falls back to SMS when WhatsApp fails', async () => {
@@ -108,6 +109,34 @@ describe('messages', () => {
       `SELECT status, channel, attempts FROM messages WHERE kind = 'booking_confirmation'`,
     );
     expect(rows[0]).toEqual({ status: 'pending', channel: 'sms', attempts: 1 });
+  });
+
+  it('tells the patient when the clinic cancels, without the visit reason', async () => {
+    const { appointment } = await bookWithReason();
+    await transition(ctx.deps, appointment.id, 'cancel', 'clinic');
+    const provider = new MockProvider();
+
+    await processDueMessages(ctx.deps, provider);
+
+    expect(provider.sent).toHaveLength(1);
+    expect(provider.sent[0]?.body).toMatch(/has had to cancel/);
+    expect(provider.sent[0]?.body).not.toContain(REASON);
+  });
+
+  it('does not send a reminder that was mid-send when the patient cancelled', async () => {
+    const { appointment, linkToken } = await bookWithReason();
+    // A worker claimed the message and then died; the lock is stale.
+    await ctx.db.query(
+      `UPDATE messages SET status = 'sending', locked_at = now() - interval '10 minutes'
+        WHERE appointment_id = $1 AND kind = 'booking_confirmation'`,
+      [appointment.id],
+    );
+    await actByToken(ctx.deps, linkToken, 'cancel');
+    const provider = new MockProvider();
+
+    expect(await processDueMessages(ctx.deps, provider)).toBe(0);
+    const { rows } = await ctx.db.query(`SELECT DISTINCT status FROM messages WHERE appointment_id = $1`, [appointment.id]);
+    expect(rows).toEqual([{ status: 'skipped' }]);
   });
 
   it('hands each due message to exactly one worker', async () => {

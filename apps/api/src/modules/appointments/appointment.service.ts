@@ -66,22 +66,41 @@ export async function transition(
       throw new AppError('INVALID_TRANSITION', `Cannot ${action} an appointment that is ${current.status}`);
     }
 
-    if (t.to === 'cancelled') await releaseSeat(tx, appointmentId, updated.rows[0]!.slot_id);
+    if (t.to === 'cancelled') {
+      await releaseSeat(tx, appointmentId, updated.rows[0]!.slot_id);
+      // The patient cancelled themselves and saw it on screen. If the clinic cancelled, tell them.
+      if (actor === 'clinic') await scheduleCancellationNotice(tx, appointmentId);
+    }
     return { appointment: (await getStaffAppointment(tx, appointmentId))!, changed: true };
   });
 
-  if (result.changed) {
-    await publishAppointment(deps, result.appointment);
-    if (action === 'cancel') await publishSlot(deps, result.appointment.slotId, result.appointment.clinicId);
-  }
+  if (result.changed) void publishChange(deps, result.appointment, action);
   return result;
 }
 
-/** Gives the seat back and stops any reminders that have not gone out yet. */
+async function publishChange(deps: Deps, appointment: StaffAppointment, action: Action): Promise<void> {
+  await publishAppointment(deps, appointment);
+  if (action === 'cancel') await publishSlot(deps, appointment.slotId, appointment.clinicId);
+}
+
+/**
+ * Gives the seat back and stops any messages that have not gone out yet, including one a worker
+ * is sending right now (its retry path will not resurrect a skipped row).
+ */
 async function releaseSeat(tx: PoolClient, appointmentId: string, slotId: string): Promise<void> {
   await tx.query(`UPDATE slots SET booked_count = booked_count - 1 WHERE id = $1`, [slotId]);
   await tx.query(
-    `UPDATE messages SET status = 'skipped' WHERE appointment_id = $1 AND status = 'pending'`,
+    `UPDATE messages SET status = 'skipped'
+      WHERE appointment_id = $1 AND status IN ('pending', 'sending')`,
+    [appointmentId],
+  );
+}
+
+async function scheduleCancellationNotice(tx: PoolClient, appointmentId: string): Promise<void> {
+  await tx.query(
+    `INSERT INTO messages (appointment_id, kind, channel, send_at)
+     VALUES ($1, 'cancellation', 'whatsapp', now())
+     ON CONFLICT (appointment_id, kind) DO NOTHING`,
     [appointmentId],
   );
 }

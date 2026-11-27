@@ -5,6 +5,7 @@
  *   1. a booking confirmation with the confirm/cancel link, straight away
  *   2. one reminder, 24h before if there is time, otherwise 2h before
  * A reminder that would land within an hour of booking is skipped; the confirmation covers it.
+ * A clinic-initiated cancellation adds one more notice (see appointment.service.ts).
  */
 export type MessageKind = 'booking_confirmation' | 'reminder';
 

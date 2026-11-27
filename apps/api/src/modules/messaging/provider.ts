@@ -2,17 +2,19 @@
  * Outbound messaging. The build uses a mock; a real deployment plugs in a WhatsApp Business
  * API provider and a DLT-registered SMS provider behind the same interface.
  *
- * Costs are per message in paise, for a utility template / transactional SMS in India.
- * Sources and dates are in docs/INFRA.md (Messaging cost). Update them there, not just here.
+ * Costs are per message in paise, before 18% GST: a WhatsApp utility template at a typical BSP
+ * rate and a DLT transactional SMS. Sources and dates are in docs/INFRA.md section 6; update them
+ * there too.
  */
 export type Channel = 'whatsapp' | 'sms';
 
 export const COST_PAISE: Record<Channel, number> = {
-  whatsapp: 12,
+  whatsapp: 16,
   sms: 25,
 };
 
 export interface OutboundMessage {
+  id: string; // our message id, sent as the provider's client reference for dedupe
   to: string; // E.164
   channel: Channel;
   body: string;

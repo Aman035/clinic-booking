@@ -28,3 +28,7 @@ export function bookingConfirmation(d: TemplateData): string {
 export function reminder(d: TemplateData): string {
   return `Reminder: ${d.doctorName} at ${d.clinicName}, ${when(d)}. Please confirm, or cancel so someone else can have the slot: ${d.link}`;
 }
+
+export function cancellation(d: TemplateData): string {
+  return `Sorry, ${d.clinicName} has had to cancel your appointment with ${d.doctorName} on ${when(d)}. Please call the clinic or book again to choose a new time.`;
+}

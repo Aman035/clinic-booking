@@ -2,7 +2,7 @@ import type { Deps } from '../../deps.js';
 import { deriveLinkToken } from '../../lib/tokens.js';
 import { manageUrl } from '../booking/booking.routes.js';
 import type { MessageProvider } from './provider.js';
-import { bookingConfirmation, reminder } from './templates.js';
+import { bookingConfirmation, cancellation, reminder } from './templates.js';
 
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 3;
@@ -11,7 +11,7 @@ const STALE_LOCK = '5 minutes';
 
 interface DueMessage {
   id: string;
-  kind: 'booking_confirmation' | 'reminder';
+  kind: 'booking_confirmation' | 'reminder' | 'cancellation';
   channel: 'whatsapp' | 'sms';
   attempts: number;
   phone: string;
@@ -27,7 +27,8 @@ interface DueMessage {
  * FOR UPDATE SKIP LOCKED hands each row to exactly one worker.
  *
  * Delivery is at least once. A crash between the provider call and marking the row sent can
- * repeat a message; for a reminder that is acceptable, and providers dedupe on our message id.
+ * repeat a message. We pass our message id as the provider's client reference so a real provider
+ * integration can dedupe; a repeated reminder is harmless anyway.
  */
 export async function processDueMessages(deps: Deps, provider: MessageProvider): Promise<number> {
   const { rows } = await deps.db.query<DueMessage>(
@@ -43,6 +44,8 @@ export async function processDueMessages(deps: Deps, provider: MessageProvider):
         SET status = 'sending', locked_at = now(), attempts = m.attempts + 1
        FROM due, appointments a, patients p, doctors d, clinics c, slots s, appointment_links l
       WHERE m.id = due.id AND a.id = m.appointment_id AND p.id = a.patient_id
+        -- never send "please confirm" for an appointment that is no longer live
+        AND (m.kind = 'cancellation' OR a.status IN ('booked', 'confirmed'))
         AND d.id = a.doctor_id AND c.id = a.clinic_id AND s.id = a.slot_id
         AND l.appointment_id = a.id
   RETURNING m.id, m.kind, m.channel, m.attempts, p.phone, c.name AS clinic_name,
@@ -62,10 +65,11 @@ async function sendOne(deps: Deps, provider: MessageProvider, m: DueMessage): Pr
     timezone: m.timezone,
     link: manageUrl(deps, deriveLinkToken(deps.config.LINK_SECRET, m.link_id)),
   };
-  const body = m.kind === 'reminder' ? reminder(data) : bookingConfirmation(data);
+  const body =
+    m.kind === 'reminder' ? reminder(data) : m.kind === 'cancellation' ? cancellation(data) : bookingConfirmation(data);
 
   const result = await provider
-    .send({ to: m.phone, channel: m.channel, body })
+    .send({ id: m.id, to: m.phone, channel: m.channel, body })
     .catch((err: Error) => ({ ok: false, costPaise: 0, error: err.message }));
 
   if (result.ok) {
@@ -84,7 +88,7 @@ async function sendOne(deps: Deps, provider: MessageProvider, m: DueMessage): Pr
     `UPDATE messages
         SET status = $2, channel = 'sms', last_error = $3, locked_at = NULL,
             send_at = now() + make_interval(secs => 30 * power(2, attempts))
-      WHERE id = $1`,
+      WHERE id = $1 AND status = 'sending'`, // a cancellation may have skipped it meanwhile
     [m.id, giveUp ? 'failed' : 'pending', result.error ?? 'unknown error'],
   );
   deps.log.warn({ messageId: m.id, attempts: m.attempts, giveUp }, 'message send failed');
