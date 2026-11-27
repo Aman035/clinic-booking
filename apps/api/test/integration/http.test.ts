@@ -45,6 +45,18 @@ describe('HTTP API', () => {
     expect(res.json().error.code).toBe('SLOT_FULL');
   });
 
+  it('lists only slots that still have a seat', async () => {
+    const { slotId, doctorId } = await makeSlot(ctx.db, { startsInMinutes: 120 });
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+      new Date(Date.now() + 120 * 60_000),
+    );
+    const list = () => app.inject({ method: 'GET', url: `/doctors/${doctorId}/slots?date=${date}` }).then((r) => r.json());
+
+    expect(await list()).toHaveLength(1);
+    await app.inject({ method: 'POST', url: '/bookings', payload: { slotId, name: 'A', phone: '9812345678' } });
+    expect(await list()).toHaveLength(0);
+  });
+
   it('validates input', async () => {
     const res = await app.inject({
       method: 'POST',
