@@ -71,6 +71,9 @@ export function BookPage() {
   return (
     <main className="page">
       <h1>Book a doctor</h1>
+      <p className="muted intro">
+        No account needed. You'll get a WhatsApp message to confirm or cancel.
+      </p>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -78,7 +81,10 @@ export function BookPage() {
       )}
 
       <fieldset className="step">
-        <legend>Clinic</legend>
+        <legend>
+          <span className="step__num">1</span>
+          Clinic
+        </legend>
         {!clinics && !error && <p className="muted">Loading clinics…</p>}
         <div className="choices">
           {clinics?.map((c) => (
@@ -101,7 +107,10 @@ export function BookPage() {
 
       {clinic && (
         <fieldset className="step">
-          <legend>Doctor</legend>
+          <legend>
+            <span className="step__num">2</span>
+            Doctor
+          </legend>
           {!doctors && <p className="muted">Loading doctors…</p>}
           <div className="choices">
             {doctors?.map((d) => (
@@ -124,7 +133,10 @@ export function BookPage() {
 
       {doctor && (
         <fieldset className="step">
-          <legend>Day and time</legend>
+          <legend>
+            <span className="step__num">3</span>
+            Day and time
+          </legend>
           <div className="days" role="group" aria-label="Day">
             {DAYS.map((d) => (
               <button
@@ -234,7 +246,10 @@ function DetailsForm({
   return (
     <form className="step" onSubmit={submit}>
       <fieldset>
-        <legend>Your details</legend>
+        <legend>
+          <span className="step__num">4</span>
+          Your details
+        </legend>
         <label>
           Name
           <input name="name" required maxLength={80} autoComplete="name" />

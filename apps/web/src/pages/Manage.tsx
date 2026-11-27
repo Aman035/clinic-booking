@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type PatientView } from '../api';
 import { TokenSlip } from '../components/TokenSlip';
 
-type Load = { state: 'loading' } | { state: 'error'; error: ApiError } | { state: 'ready'; view: PatientView };
+type Load =
+  | { state: 'loading' }
+  | { state: 'error'; error: ApiError }
+  | { state: 'ready'; view: PatientView };
 
 /** Opened from the WhatsApp/SMS link. No login: the link itself is the credential. */
 export function ManagePage({ token }: { token: string }) {
@@ -22,7 +25,10 @@ export function ManagePage({ token }: { token: string }) {
     setActionError(null);
     try {
       // Both actions are idempotent on the server, so retrying on a flaky network is safe.
-      const view = await api<PatientView>(`/links/${token}/${action}`, { method: 'POST', retry: true });
+      const view = await api<PatientView>(`/links/${token}/${action}`, {
+        method: 'POST',
+        retry: true,
+      });
       setLoad({ state: 'ready', view });
       setAskCancel(false);
     } catch (err) {
@@ -36,13 +42,24 @@ export function ManagePage({ token }: { token: string }) {
     }
   }
 
-  if (load.state === 'loading') return <main className="page"><p className="muted">Loading your appointment…</p></main>;
+  if (load.state === 'loading')
+    return (
+      <main className="page">
+        <p className="muted">Loading your appointment…</p>
+      </main>
+    );
 
   if (load.state === 'error') {
     const expired = load.error.code === 'LINK_EXPIRED';
     return (
       <main className="page">
-        <h1>{expired ? 'This link has expired' : load.error.code === 'NETWORK' ? 'No connection' : 'This link does not work'}</h1>
+        <h1>
+          {expired
+            ? 'This link has expired'
+            : load.error.code === 'NETWORK'
+              ? 'No connection'
+              : 'This link does not work'}
+        </h1>
         <p>
           {expired
             ? 'Links stop working a day after the appointment. Call the clinic if you need help.'
@@ -50,7 +67,11 @@ export function ManagePage({ token }: { token: string }) {
               ? load.error.message
               : 'Check that you opened the full link from your message, or call the clinic.'}
         </p>
-        {load.error.code === 'NETWORK' && <button className="btn" onClick={() => location.reload()}>Try again</button>}
+        {load.error.code === 'NETWORK' && (
+          <button className="btn" onClick={() => location.reload()}>
+            Try again
+          </button>
+        )}
       </main>
     );
   }
@@ -58,37 +79,66 @@ export function ManagePage({ token }: { token: string }) {
   const { view } = load;
   return (
     <main className="page">
-      <TokenSlip startsAt={view.startsAt} timezone={view.timezone} doctor={view.doctor} clinic={view.clinic} status={view.status} />
+      <TokenSlip
+        startsAt={view.startsAt}
+        timezone={view.timezone}
+        doctor={view.doctor}
+        clinic={view.clinic}
+        status={view.status}
+      />
 
       {view.doctor.runningLateMinutes > 0 && view.status !== 'cancelled' && (
         <p className="notice" role="status">
-          {view.doctor.name} is running about {view.doctor.runningLateMinutes} minutes late today. You can come in a little later.
+          {view.doctor.name} is running about {view.doctor.runningLateMinutes} minutes late today.
+          You can come in a little later.
         </p>
       )}
 
       {view.status === 'confirmed' && <p className="lead">You're confirmed. See you then.</p>}
-      {view.status === 'cancelled' && <p className="lead">This appointment is cancelled. The slot has gone back to the clinic.</p>}
+      {view.status === 'cancelled' && (
+        <p className="lead">This appointment is cancelled. The slot has gone back to the clinic.</p>
+      )}
 
-      {actionError && <p className="error" role="alert">{actionError}</p>}
+      {actionError && (
+        <p className="error" role="alert">
+          {actionError}
+        </p>
+      )}
 
       <div className="actions">
         {view.canConfirm && !askCancel && (
-          <button className="btn btn--primary" disabled={busy !== null} onClick={() => act('confirm')}>
+          <button
+            className="btn btn--primary"
+            disabled={busy !== null}
+            onClick={() => act('confirm')}
+          >
             {busy === 'confirm' ? 'Confirming…' : "Confirm I'm coming"}
           </button>
         )}
         {view.canCancel && !askCancel && (
-          <button className="btn btn--quiet" disabled={busy !== null} onClick={() => setAskCancel(true)}>
+          <button
+            className="btn btn--quiet"
+            disabled={busy !== null}
+            onClick={() => setAskCancel(true)}
+          >
             Cancel appointment
           </button>
         )}
         {askCancel && (
           <div className="confirm-box">
             <p>Cancel this appointment? Someone else will be able to book the slot.</p>
-            <button className="btn btn--danger" disabled={busy !== null} onClick={() => act('cancel')}>
+            <button
+              className="btn btn--danger"
+              disabled={busy !== null}
+              onClick={() => act('cancel')}
+            >
               {busy === 'cancel' ? 'Cancelling…' : 'Yes, cancel it'}
             </button>
-            <button className="btn btn--quiet" disabled={busy !== null} onClick={() => setAskCancel(false)}>
+            <button
+              className="btn btn--quiet"
+              disabled={busy !== null}
+              onClick={() => setAskCancel(false)}
+            >
               Keep it
             </button>
           </div>

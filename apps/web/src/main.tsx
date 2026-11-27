@@ -1,6 +1,7 @@
 import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useRoute } from './router';
+import { Shell } from './components/Shell';
 import { BookPage } from './pages/Book';
 import { ManagePage } from './pages/Manage';
 import { OfferPage } from './pages/Offer';
@@ -14,15 +15,27 @@ function App() {
   const route = useRoute();
 
   const manage = route.match(/^\/a\/([A-Za-z0-9_-]+)$/);
-  if (manage) return <ManagePage token={manage[1]!} />;
+  if (manage)
+    return (
+      <Shell>
+        <ManagePage token={manage[1]!} />
+      </Shell>
+    );
 
   const offer = route.match(/^\/w\/([A-Za-z0-9_-]+)$/);
-  if (offer) return <OfferPage token={offer[1]!} />;
+  if (offer)
+    return (
+      <Shell>
+        <OfferPage token={offer[1]!} />
+      </Shell>
+    );
 
   if (route === '/inbox') {
     return (
       <Suspense fallback={<p className="page">Loading…</p>}>
-        <InboxPage />
+        <Shell>
+          <InboxPage />
+        </Shell>
       </Suspense>
     );
   }
@@ -33,7 +46,11 @@ function App() {
       </Suspense>
     );
   }
-  return <BookPage />;
+  return (
+    <Shell>
+      <BookPage />
+    </Shell>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(

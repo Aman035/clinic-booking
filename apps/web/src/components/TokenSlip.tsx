@@ -13,7 +13,7 @@ interface Props {
 export function TokenSlip({ startsAt, timezone, doctor, clinic, status }: Props) {
   return (
     <section className={`slip slip--${status}`} aria-label="Your appointment">
-      <p className="slip__status">{STATUS_LABEL[status]}</p>
+      <span className={`pill pill--${status}`}>{STATUS_LABEL[status]}</span>
       <p className="slip__time">{formatTime(startsAt, timezone)}</p>
       <p className="slip__day">{formatDay(startsAt, timezone)}</p>
       <div className="slip__tear" aria-hidden="true" />

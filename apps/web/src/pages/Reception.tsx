@@ -13,6 +13,7 @@ import {
 } from '../api';
 import { formatDay, formatTime, isoDate, STATUS_LABEL } from '../format';
 import { getSession, onSessionChange, setSession, type StaffSession } from '../session';
+import { Brand } from '../components/Brand';
 
 /**
  * The receptionist screen: the clinic's day on one board, kept live over SSE.
@@ -49,8 +50,12 @@ function SignIn() {
   }
 
   return (
-    <main className="page">
+    <main className="page page--narrow">
+      <div className="signin-brand">
+        <Brand />
+      </div>
       <h1>Reception sign-in</h1>
+      <p className="muted">Use your clinic's reception account.</p>
       <form onSubmit={submit}>
         <label>
           Email
@@ -252,27 +257,18 @@ function ClinicBoard({ session }: { session: StaffSession }) {
   const now = Date.now();
 
   return (
-    <main className="board">
-      <header className="board__head">
-        <div>
-          <p className="muted small">
-            Signed in as {session.staff.name}.{' '}
-            <button
-              className="linklike"
-              onClick={() => {
-                void api('/auth/logout', { method: 'POST', auth: true }).catch(() => undefined);
-                setSession(null);
-              }}
-            >
-              Sign out
-            </button>
-          </p>
-          <h1>{board.clinic.name}</h1>
-          <p className="muted">{formatDay(`${date}T06:30:00Z`)}</p>
+    <div className="board">
+      <header className="topbar">
+        <div className="topbar__left">
+          <Brand />
+          <div className="topbar__clinic">
+            <h1>{board.clinic.name}</h1>
+            <p>{formatDay(`${date}T06:30:00Z`)}</p>
+          </div>
         </div>
-        <div className="board__tools">
-          <label className="small">
-            Day
+        <div className="topbar__right">
+          <label className="field-inline">
+            <span className="visually-hidden">Day</span>
             <select value={date} onChange={(e) => setDate(e.target.value)}>
               {days.map((d) => (
                 <option key={d} value={d}>
@@ -284,96 +280,115 @@ function ClinicBoard({ session }: { session: StaffSession }) {
           <span className={`live live--${live}`} role="status">
             {live === 'live' ? 'Live' : live === 'connecting' ? 'Connecting' : 'Reconnecting'}
           </span>
+          <span className="topbar__user">{session.staff.name}</span>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              void api('/auth/logout', { method: 'POST', auth: true }).catch(() => undefined);
+              setSession(null);
+            }}
+          >
+            Sign out
+          </button>
         </div>
       </header>
 
-      <dl className="tally">
-        <div>
-          <dt>Not confirmed</dt>
-          <dd>{counts.booked}</dd>
-        </div>
-        <div>
-          <dt>Confirmed</dt>
-          <dd>{counts.confirmed}</dd>
-        </div>
-        <div>
-          <dt>Checked in</dt>
-          <dd>{counts.checked_in}</dd>
-        </div>
-        <div>
-          <dt>Cancelled</dt>
-          <dd>{counts.cancelled}</dd>
-        </div>
-      </dl>
+      <main className="board__body">
+        <section className="summary" aria-label="The day at a glance">
+          <dl className="summary__group">
+            <div>
+              <dt>Not confirmed</dt>
+              <dd>{counts.booked}</dd>
+            </div>
+            <div>
+              <dt>Confirmed</dt>
+              <dd>{counts.confirmed}</dd>
+            </div>
+            <div>
+              <dt>Checked in</dt>
+              <dd>{counts.checked_in}</dd>
+            </div>
+            <div>
+              <dt>Cancelled</dt>
+              <dd>{counts.cancelled}</dd>
+            </div>
+          </dl>
+          <DayNumbers stats={board.stats} />
+        </section>
 
-      <DayNumbers stats={board.stats} />
-
-      <div className="grid-wrap">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th scope="col" className="grid__time">
-                Time
-              </th>
-              {board.doctors.map((d) => (
-                <th scope="col" key={d.id}>
-                  {d.name}
-                  <span className="muted small">{d.specialty}</span>
-                  {d.waiting ? (
-                    <span className="waiting small">{d.waiting} on waitlist</span>
-                  ) : null}
-                  <RunningLate doctor={d} />
-                  <button className="linklike small" onClick={() => setHoursFor(d)}>
-                    Hours and leave
-                  </button>
+        <div className="grid-wrap">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th scope="col" className="grid__time">
+                  Time
                 </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr
-                key={r.startsAt}
-                className={new Date(r.startsAt).getTime() < now ? 'grid__past' : undefined}
-              >
-                <th scope="row" className="grid__time">
-                  {formatTime(r.startsAt)}
-                </th>
-                {r.cells.map(({ doctor, slot, appts }) => (
-                  <td key={doctor.id}>
-                    {appts.map((a) => (
-                      <AppointmentChip
-                        key={a.id}
-                        appt={a}
-                        flash={flash.has(a.id)}
-                        onChange={upsertAppointment}
-                      />
-                    ))}
-                    {slot?.closed && <p className="closed small">Closed</p>}
-                    {slot && !slot.closed && new Date(slot.startsAt).getTime() > now && (
-                      <div className="slot-tools">
-                        {slot.bookedCount < slot.capacity && (
-                          <button className="add" onClick={() => setBooking({ slot, doctor })}>
-                            Book
-                            {slot.capacity > 1 ? ` (${slot.capacity - slot.bookedCount} left)` : ''}
-                          </button>
-                        )}
-                        <SeatsControl slot={slot} />
-                      </div>
-                    )}
-                  </td>
+                {board.doctors.map((d) => (
+                  <th scope="col" key={d.id}>
+                    {d.name}
+                    <span className="muted small">{d.specialty}</span>
+                    {d.waiting ? (
+                      <span className="waiting small">{d.waiting} on waitlist</span>
+                    ) : null}
+                    <RunningLate doctor={d} />
+                    <button className="linklike small" onClick={() => setHoursFor(d)}>
+                      Hours and leave
+                    </button>
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr
+                  key={r.startsAt}
+                  className={new Date(r.startsAt).getTime() < now ? 'grid__past' : undefined}
+                >
+                  <th scope="row" className="grid__time">
+                    {formatTime(r.startsAt)}
+                  </th>
+                  {r.cells.map(({ doctor, slot, appts }) => (
+                    <td key={doctor.id}>
+                      {appts.map((a) => (
+                        <AppointmentChip
+                          key={a.id}
+                          appt={a}
+                          flash={flash.has(a.id)}
+                          onChange={upsertAppointment}
+                        />
+                      ))}
+                      {slot?.closed && <p className="closed small">Closed</p>}
+                      {slot && !slot.closed && new Date(slot.startsAt).getTime() > now && (
+                        <div className="slot-tools">
+                          {slot.bookedCount < slot.capacity && (
+                            <button className="add" onClick={() => setBooking({ slot, doctor })}>
+                              Book
+                              {slot.capacity > 1
+                                ? ` (${slot.capacity - slot.bookedCount} left)`
+                                : ''}
+                            </button>
+                          )}
+                          <SeatsControl slot={slot} />
+                        </div>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
-      {booking && (
-        <PhoneBooking {...booking} onClose={() => setBooking(null)} onBooked={upsertAppointment} />
-      )}
-      {hoursFor && <HoursAndLeave doctor={hoursFor} onClose={() => setHoursFor(null)} />}
-    </main>
+        {booking && (
+          <PhoneBooking
+            {...booking}
+            onClose={() => setBooking(null)}
+            onBooked={upsertAppointment}
+          />
+        )}
+        {hoursFor && <HoursAndLeave doctor={hoursFor} onClose={() => setHoursFor(null)} />}
+      </main>
+    </div>
   );
 }
 
@@ -385,7 +400,7 @@ function DayNumbers({ stats }: { stats: DayStats }) {
       ? 'n/a'
       : `₹${(stats.messagePaisePerAppointment / 100).toFixed(2)}`;
   return (
-    <dl className="tally tally--quiet" aria-label="Today's numbers">
+    <dl className="summary__group summary__group--metrics" aria-label="Today's numbers">
       <div>
         <dt>Avg wait</dt>
         <dd>{dash(stats.avgWaitMinutes, ' min')}</dd>
@@ -457,7 +472,7 @@ function AppointmentChip({
       </p>
       <p className="chip__meta">
         <span>{appt.patientPhone.replace('+91', '')}</span>
-        <span className="chip__status">{STATUS_LABEL[appt.status]}</span>
+        <span className={`pill pill--${appt.status}`}>{STATUS_LABEL[appt.status]}</span>
       </p>
       {appt.visitReason && <p className="chip__reason">{appt.visitReason}</p>}
       <div className="chip__actions">

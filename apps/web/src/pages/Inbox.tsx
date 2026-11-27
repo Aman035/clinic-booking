@@ -23,7 +23,9 @@ export default function InboxPage() {
       setMessages(await api<Message[]>(`/dev/inbox?phone=${encodeURIComponent(phone)}`));
     } catch (err) {
       const e = err as ApiError;
-      setError(e.status === 404 ? 'The mock inbox is turned off on this server (DEV_INBOX).' : e.message);
+      setError(
+        e.status === 404 ? 'The mock inbox is turned off on this server (DEV_INBOX).' : e.message,
+      );
     }
   }
 
@@ -31,8 +33,8 @@ export default function InboxPage() {
     <main className="page">
       <h1>Mock phone inbox</h1>
       <p className="muted">
-        Messaging is mocked in this build. Enter a patient's number to see the WhatsApp/SMS messages they would have
-        received, with working links.
+        Messaging is mocked in this build. Enter a patient's number to see the WhatsApp/SMS messages
+        they would have received, with working links.
       </p>
       <form onSubmit={submit} className="inbox-form">
         <label>
@@ -41,8 +43,14 @@ export default function InboxPage() {
         </label>
         <button className="btn btn--primary">Show messages</button>
       </form>
-      {error && <p className="error" role="alert">{error}</p>}
-      {messages?.length === 0 && <p className="muted">No messages for this number yet. They go out within a few seconds.</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {messages?.length === 0 && (
+        <p className="muted">No messages for this number yet. They go out within a few seconds.</p>
+      )}
       <ol className="inbox">
         {messages?.map((m, i) => (
           <li key={i} className="bubble">
