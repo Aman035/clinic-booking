@@ -46,9 +46,10 @@ function App() {
       </Suspense>
     );
   }
+  const rebook = route.match(/^\/book\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/);
   return (
     <Shell>
-      <BookPage />
+      <BookPage key={route} clinicId={rebook?.[1]} doctorId={rebook?.[2]} />
     </Shell>
   );
 }

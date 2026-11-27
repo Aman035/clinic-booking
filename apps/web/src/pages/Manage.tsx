@@ -10,7 +10,7 @@ type Load =
 /** Opened from the WhatsApp/SMS link. No login: the link itself is the credential. */
 export function ManagePage({ token }: { token: string }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
-  const [busy, setBusy] = useState<'confirm' | 'cancel' | null>(null);
+  const [busy, setBusy] = useState(false);
   const [askCancel, setAskCancel] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -20,12 +20,12 @@ export function ManagePage({ token }: { token: string }) {
       .catch((error: ApiError) => setLoad({ state: 'error', error }));
   }, [token]);
 
-  async function act(action: 'confirm' | 'cancel') {
-    setBusy(action);
+  async function cancel() {
+    setBusy(true);
     setActionError(null);
     try {
-      // Both actions are idempotent on the server, so retrying on a flaky network is safe.
-      const view = await api<PatientView>(`/links/${token}/${action}`, {
+      // Cancel is idempotent on the server, so retrying on a flaky network is safe.
+      const view = await api<PatientView>(`/links/${token}/cancel`, {
         method: 'POST',
         retry: true,
       });
@@ -38,7 +38,7 @@ export function ManagePage({ token }: { token: string }) {
         .then((view) => setLoad({ state: 'ready', view }))
         .catch(() => undefined);
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
@@ -94,7 +94,11 @@ export function ManagePage({ token }: { token: string }) {
         </p>
       )}
 
-      {view.status === 'confirmed' && <p className="lead">You're confirmed. See you then.</p>}
+      {view.status === 'booked' && (
+        <p className="lead">
+          You're booked. If you can't make it, cancel here so someone else can have the slot.
+        </p>
+      )}
       {view.status === 'cancelled' && (
         <p className="lead">This appointment is cancelled. The slot has gone back to the clinic.</p>
       )}
@@ -106,39 +110,23 @@ export function ManagePage({ token }: { token: string }) {
       )}
 
       <div className="actions">
-        {view.canConfirm && !askCancel && (
-          <button
-            className="btn btn--primary"
-            disabled={busy !== null}
-            onClick={() => act('confirm')}
-          >
-            {busy === 'confirm' ? 'Confirming…' : "Confirm I'm coming"}
-          </button>
+        {view.status === 'cancelled' && (
+          <a className="btn btn--primary" href={`#/book/${view.clinic.id}/${view.doctor.id}`}>
+            Book another time
+          </a>
         )}
         {view.canCancel && !askCancel && (
-          <button
-            className="btn btn--quiet"
-            disabled={busy !== null}
-            onClick={() => setAskCancel(true)}
-          >
+          <button className="btn btn--quiet" disabled={busy} onClick={() => setAskCancel(true)}>
             Cancel appointment
           </button>
         )}
         {askCancel && (
           <div className="confirm-box">
             <p>Cancel this appointment? Someone else will be able to book the slot.</p>
-            <button
-              className="btn btn--danger"
-              disabled={busy !== null}
-              onClick={() => act('cancel')}
-            >
-              {busy === 'cancel' ? 'Cancelling…' : 'Yes, cancel it'}
+            <button className="btn btn--danger" disabled={busy} onClick={cancel}>
+              {busy ? 'Cancelling…' : 'Yes, cancel it'}
             </button>
-            <button
-              className="btn btn--quiet"
-              disabled={busy !== null}
-              onClick={() => setAskCancel(false)}
-            >
+            <button className="btn btn--quiet" disabled={busy} onClick={() => setAskCancel(false)}>
               Keep it
             </button>
           </div>

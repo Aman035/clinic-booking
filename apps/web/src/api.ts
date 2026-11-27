@@ -2,7 +2,7 @@
  * Small fetch wrapper tuned for patchy mobile data:
  * - every request has a timeout, so a dead connection fails instead of hanging
  * - requests that are safe to repeat are retried with backoff (GETs, and POSTs the server treats
- *   as idempotent: bookings carry an Idempotency-Key, confirm/cancel are idempotent by design)
+ *   as idempotent: bookings carry an Idempotency-Key, cancel is idempotent by design)
  * - errors come back as ApiError with the server's error code, so screens can react precisely
  */
 import { getSession, setSession } from './session';
@@ -108,7 +108,6 @@ export interface Slot {
 
 export type AppointmentStatus =
   | 'booked'
-  | 'confirmed'
   | 'checked_in'
   | 'in_consultation'
   | 'completed'
@@ -120,9 +119,8 @@ export interface PatientView {
   startsAt: string;
   endsAt: string;
   timezone: string;
-  clinic: { name: string; address: string };
-  doctor: { name: string; specialty: string; runningLateMinutes: number };
-  canConfirm: boolean;
+  clinic: { id: string; name: string; address: string };
+  doctor: { id: string; name: string; specialty: string; runningLateMinutes: number };
   canCancel: boolean;
 }
 
@@ -140,14 +138,12 @@ export interface StaffAppointment {
   endsAt: string;
   cancelledBy: 'patient' | 'clinic' | null;
   createdAt: string;
-  confirmedAt: string | null;
   checkedInAt: string | null;
   calledInAt: string | null;
 }
 
 export interface DayStats {
   appointments: number;
-  confirmedPct: number | null;
   noShows: number;
   clinicCancellations: number;
   patientCancellations: number;

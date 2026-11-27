@@ -17,7 +17,7 @@ import { Brand } from '../components/Brand';
 
 /**
  * The receptionist screen: the clinic's day on one board, kept live over SSE.
- * Phone bookings are made here; patient confirmations and cancellations show up here instantly.
+ * Phone bookings are made here; patient bookings and cancellations show up here instantly.
  */
 export default function ReceptionPage() {
   const [session, setLocal] = useState<StaffSession | null>(getSession);
@@ -235,7 +235,7 @@ function ClinicBoard({ session }: { session: StaffSession }) {
   }, [board]);
 
   const counts = useMemo(() => {
-    const c = { booked: 0, confirmed: 0, checked_in: 0, cancelled: 0 } as Record<string, number>;
+    const c = { booked: 0, checked_in: 0, completed: 0, cancelled: 0 } as Record<string, number>;
     for (const a of board?.appointments ?? []) c[a.status] = (c[a.status] ?? 0) + 1;
     return c;
   }, [board]);
@@ -297,12 +297,12 @@ function ClinicBoard({ session }: { session: StaffSession }) {
         <section className="summary" aria-label="The day at a glance">
           <dl className="summary__group">
             <div>
-              <dt>Not confirmed</dt>
+              <dt>Booked</dt>
               <dd>{counts.booked}</dd>
             </div>
             <div>
-              <dt>Confirmed</dt>
-              <dd>{counts.confirmed}</dd>
+              <dt>Seen</dt>
+              <dd>{counts.completed}</dd>
             </div>
             <div>
               <dt>Checked in</dt>
@@ -410,10 +410,6 @@ function DayNumbers({ stats }: { stats: DayStats }) {
         <dd>{dash(stats.p90WaitMinutes, ' min')}</dd>
       </div>
       <div>
-        <dt>Confirmed</dt>
-        <dd>{dash(stats.confirmedPct, '%')}</dd>
-      </div>
-      <div>
         <dt>No-shows</dt>
         <dd>{stats.noShows}</dd>
       </div>
@@ -463,7 +459,7 @@ function AppointmentChip({
       setBusy(false);
     }
   };
-  const upcoming = appt.status === 'booked' || appt.status === 'confirmed';
+  const upcoming = appt.status === 'booked';
   return (
     <div className={`chip chip--${appt.status}${flash ? ' chip--flash' : ''}`}>
       <p className="chip__name">
@@ -885,7 +881,7 @@ function PhoneBooking({
         {sentLink ? (
           <>
             <p className="lead">
-              Booked. The patient has been sent their confirm/cancel link by WhatsApp.
+              Booked. The patient has been sent their booking and a link to cancel, by WhatsApp.
             </p>
             <p className="small muted">
               Messaging is mocked in this build. The link they would get:

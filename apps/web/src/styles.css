@@ -18,7 +18,6 @@
 
   --amber: #9a6100;
   --amber-weak: #fbf2df;
-  --amber-band: #e3a73b;
   --green: #17734f;
   --green-weak: #e4f3ec;
   --blue: #2551a3;
@@ -266,8 +265,7 @@ legend + * { clear: both; }
   white-space: nowrap;
 }
 .pill::before { content: ''; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: currentColor; }
-.pill--booked { background: var(--amber-weak); color: var(--amber); }
-.pill--confirmed { background: var(--green-weak); color: var(--green); }
+.pill--booked { background: var(--green-weak); color: var(--green); }
 .pill--checked_in { background: var(--blue-weak); color: var(--blue); }
 .pill--in_consultation { background: var(--violet-weak); color: var(--violet); }
 .pill--completed,
@@ -292,9 +290,8 @@ legend + * { clear: both; }
   position: absolute;
   inset: 0 auto 0 0;
   width: 6px;
-  background: var(--amber-band);
+  background: var(--green);
 }
-.slip--confirmed::before { background: var(--green); }
 .slip--cancelled::before,
 .slip--completed::before,
 .slip--no_show::before { background: var(--line-strong); }
@@ -465,8 +462,7 @@ legend + * { clear: both; }
   margin-bottom: 0.4rem;
   transition: box-shadow 0.3s;
 }
-.chip::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--amber-band); }
-.chip--confirmed::before { background: var(--green); }
+.chip::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--green); }
 .chip--checked_in::before { background: var(--blue); }
 .chip--in_consultation::before { background: var(--violet); }
 .chip--completed::before, .chip--no_show::before { background: var(--line-strong); }

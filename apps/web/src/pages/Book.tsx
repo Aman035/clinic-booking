@@ -13,9 +13,10 @@ const DAYS = Array.from({ length: 7 }, (_, i) => dayChip(i));
 
 /**
  * Patient self-booking on one screen: clinic, doctor, day, time, then name and phone.
- * No account. The confirmation link is shown here and also sent by WhatsApp/SMS.
+ * No account. The booking is the confirmation; the link to cancel is shown here and sent by
+ * WhatsApp/SMS. `clinicId`/`doctorId` pre-select a doctor (from "Book another time").
  */
-export function BookPage() {
+export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?: string } = {}) {
   const [clinics, setClinics] = useState<Clinic[] | null>(null);
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [doctors, setDoctors] = useState<Doctor[] | null>(null);
@@ -29,7 +30,11 @@ export function BookPage() {
 
   useEffect(() => {
     api<Clinic[]>('/clinics')
-      .then(setClinics)
+      .then((list) => {
+        setClinics(list);
+        const preset = list.find((c) => c.id === clinicId);
+        if (preset) setClinic(preset);
+      })
       .catch((e: ApiError) => setError(e.message));
   }, []);
 
@@ -37,7 +42,11 @@ export function BookPage() {
     if (!clinic) return;
     setDoctors(null);
     api<Doctor[]>(`/clinics/${clinic.id}/doctors`)
-      .then(setDoctors)
+      .then((list) => {
+        setDoctors(list);
+        const preset = list.find((d) => d.id === doctorId);
+        if (preset) setDoctor(preset);
+      })
       .catch((e: ApiError) => setError(e.message));
   }, [clinic]);
 
@@ -56,8 +65,8 @@ export function BookPage() {
         <h1>You're booked</h1>
         <TokenSlip startsAt={booked.startsAt} doctor={doctor} clinic={clinic} status="booked" />
         <p className="lead">
-          We've sent this to your phone on WhatsApp. Use the link in that message to confirm or
-          cancel later.
+          Your booking is confirmed and we've sent the details to your phone on WhatsApp. If you
+          can't make it, use the link in that message to cancel or pick another time.
         </p>
         <div className="actions">
           <a className="btn btn--primary" href={`#/a/${booked.linkToken}`}>
@@ -72,7 +81,8 @@ export function BookPage() {
     <main className="page">
       <h1>Book a doctor</h1>
       <p className="muted intro">
-        No account needed. You'll get a WhatsApp message to confirm or cancel.
+        No account needed. You'll get the details on WhatsApp, with a link to cancel if plans
+        change.
       </p>
       {error && (
         <p className="error" role="alert">
@@ -265,7 +275,7 @@ function DetailsForm({
           />
         </label>
         <p className="muted small">
-          We'll send the confirmation to this number on WhatsApp, or SMS if you don't use WhatsApp.
+          We'll send your booking to this number on WhatsApp, or SMS if you don't use WhatsApp.
         </p>
       </fieldset>
       {error && (

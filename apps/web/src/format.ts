@@ -28,8 +28,7 @@ export function dayChip(offset: number, timeZone = TZ): { iso: string; label: st
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  booked: 'Not confirmed',
-  confirmed: 'Confirmed',
+  booked: 'Booked',
   checked_in: 'Checked in',
   in_consultation: 'With doctor',
   completed: 'Done',
