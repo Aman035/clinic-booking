@@ -1,0 +1,87 @@
+import type { PoolClient } from 'pg';
+import type { Deps } from '../../deps.js';
+import { withTx } from '../../db/pool.js';
+import { AppError } from '../../lib/errors.js';
+import { getStaffAppointment, type AppointmentStatus, type StaffAppointment } from './appointment.repo.js';
+import { publishAppointment, publishSlot } from './appointment.events.js';
+
+export type Actor = 'patient' | 'clinic';
+export type Action = 'confirm' | 'cancel' | 'check_in' | 'complete' | 'no_show';
+
+/**
+ * Allowed transitions. Anything not listed is rejected. Repeating an action that has already
+ * happened (confirm twice, cancel twice) is treated as success so retries on a flaky network are
+ * safe.
+ */
+const TRANSITIONS: Record<Action, { from: AppointmentStatus[]; to: AppointmentStatus; actors: Actor[] }> = {
+  confirm: { from: ['booked'], to: 'confirmed', actors: ['patient', 'clinic'] },
+  cancel: { from: ['booked', 'confirmed'], to: 'cancelled', actors: ['patient', 'clinic'] },
+  check_in: { from: ['booked', 'confirmed'], to: 'checked_in', actors: ['clinic'] },
+  complete: { from: ['checked_in'], to: 'completed', actors: ['clinic'] },
+  no_show: { from: ['booked', 'confirmed'], to: 'no_show', actors: ['clinic'] },
+};
+
+export function canTransition(status: AppointmentStatus, action: Action, actor: Actor): boolean {
+  const t = TRANSITIONS[action];
+  return t.actors.includes(actor) && t.from.includes(status);
+}
+
+export interface TransitionResult {
+  appointment: StaffAppointment;
+  changed: boolean;
+}
+
+export async function transition(
+  deps: Deps,
+  appointmentId: string,
+  action: Action,
+  actor: Actor,
+): Promise<TransitionResult> {
+  const t = TRANSITIONS[action];
+  if (!t.actors.includes(actor)) throw new AppError('INVALID_TRANSITION', `${actor} cannot ${action}`);
+
+  const result = await withTx(deps.db, async (tx) => {
+    const updated = await tx.query<{ slot_id: string; starts_at: Date }>(
+      `UPDATE appointments a
+          SET status = $2::appointment_status,
+              updated_at = now(),
+              confirmed_at  = CASE WHEN $2 = 'confirmed'  THEN now() ELSE a.confirmed_at END,
+              checked_in_at = CASE WHEN $2 = 'checked_in' THEN now() ELSE a.checked_in_at END,
+              cancelled_at  = CASE WHEN $2 = 'cancelled'  THEN now() ELSE a.cancelled_at END,
+              cancelled_by  = CASE WHEN $2 = 'cancelled'  THEN $4 ELSE a.cancelled_by END
+         FROM slots s
+        WHERE a.id = $1 AND s.id = a.slot_id AND a.status = ANY($3::appointment_status[])
+          AND ($4 <> 'patient' OR s.starts_at > now())
+    RETURNING a.slot_id, s.starts_at`,
+      [appointmentId, t.to, t.from, actor],
+    );
+
+    if (updated.rowCount === 0) {
+      const current = await getStaffAppointment(tx, appointmentId);
+      if (!current) throw new AppError('NOT_FOUND', 'Appointment not found');
+      if (current.status === t.to) return { appointment: current, changed: false };
+      if (actor === 'patient' && new Date(current.startsAt) <= new Date()) {
+        throw new AppError('TOO_LATE', 'This appointment has already started');
+      }
+      throw new AppError('INVALID_TRANSITION', `Cannot ${action} an appointment that is ${current.status}`);
+    }
+
+    if (t.to === 'cancelled') await releaseSeat(tx, appointmentId, updated.rows[0]!.slot_id);
+    return { appointment: (await getStaffAppointment(tx, appointmentId))!, changed: true };
+  });
+
+  if (result.changed) {
+    await publishAppointment(deps, result.appointment);
+    if (action === 'cancel') await publishSlot(deps, result.appointment.slotId, result.appointment.clinicId);
+  }
+  return result;
+}
+
+/** Gives the seat back and stops any reminders that have not gone out yet. */
+async function releaseSeat(tx: PoolClient, appointmentId: string, slotId: string): Promise<void> {
+  await tx.query(`UPDATE slots SET booked_count = booked_count - 1 WHERE id = $1`, [slotId]);
+  await tx.query(
+    `UPDATE messages SET status = 'skipped' WHERE appointment_id = $1 AND status = 'pending'`,
+    [appointmentId],
+  );
+}
