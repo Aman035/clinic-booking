@@ -121,6 +121,14 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
   );
   const appointmentId = appt.rows[0]!.id;
 
+  // Booked with this doctor that day, by any route: no longer waiting for them.
+  await tx.query(
+    `UPDATE waitlist_entries e SET status = 'booked'
+       FROM clinics c
+      WHERE e.patient_id = $1 AND e.doctor_id = $2 AND e.status = 'waiting'
+        AND c.id = e.clinic_id AND e.day = ($3::timestamptz AT TIME ZONE c.timezone)::date`,
+    [patientId, slot.doctor_id, slot.starts_at],
+  );
   const linkToken = await createLink(deps, tx, appointmentId, slot.ends_at);
   await audit(tx, {
     clinicId: slot.clinic_id,

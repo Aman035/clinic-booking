@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Deps } from '../../deps.js';
 import { withTx } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
-import { localDate } from '../../lib/time.js';
+import { dayRange, localDate } from '../../lib/time.js';
 import { deriveLinkToken, hashToken, isWellFormedToken } from '../../lib/tokens.js';
 import { bookSlot, type BookingResult } from '../booking/booking.service.js';
 
@@ -63,15 +63,22 @@ export async function offerFreedSeat(deps: Deps, slotId: string): Promise<number
     );
     const slot = slots[0];
     if (!slot || slot.free <= 0) return 0;
+    const day = localDate(slot.starts_at, slot.timezone);
+    const range = dayRange(day, slot.timezone);
 
     const { rows: entries } = await tx.query<{ id: string }>(
       `SELECT e.id FROM waitlist_entries e
         WHERE e.doctor_id = $1 AND e.day = $2 AND e.status = 'waiting'
           AND NOT EXISTS (SELECT 1 FROM waitlist_offers o WHERE o.entry_id = e.id AND o.slot_id = $3)
+          -- someone who already got in with this doctor that day does not need another seat
+          AND NOT EXISTS (
+            SELECT 1 FROM appointments a JOIN slots s2 ON s2.id = a.slot_id
+             WHERE a.patient_id = e.patient_id AND a.doctor_id = $1 AND a.status <> 'cancelled'
+               AND s2.starts_at >= $5 AND s2.starts_at < $6)
         ORDER BY e.created_at
         LIMIT $4
         FOR UPDATE SKIP LOCKED`,
-      [slot.doctor_id, localDate(slot.starts_at, slot.timezone), slotId, OFFERS_PER_SEAT],
+      [slot.doctor_id, day, slotId, OFFERS_PER_SEAT, range.from, range.to],
     );
 
     for (const e of entries) {
@@ -176,16 +183,34 @@ function toView(o: OfferRow): OfferView {
  */
 export async function claimOffer(deps: Deps, token: string): Promise<BookingResult> {
   const o = await loadOffer(deps, token);
-  if (o.expires_at <= new Date() && !o.claimed_at) throw new AppError('LINK_EXPIRED', 'This offer has expired');
+  const book = () =>
+    bookSlot(deps, {
+      slotId: o.slot_id,
+      patientName: o.patient_name,
+      patientPhone: o.patient_phone,
+      source: 'online',
+      idempotencyKey: `waitlist-offer:${o.id}`,
+    });
 
-  const result = await bookSlot(deps, {
-    slotId: o.slot_id,
-    patientName: o.patient_name,
-    patientPhone: o.patient_phone,
-    source: 'online',
-    idempotencyKey: `waitlist-offer:${o.id}`,
-  });
-  await deps.db.query(`UPDATE waitlist_offers SET claimed_at = coalesce(claimed_at, now()) WHERE id = $1`, [o.id]);
-  await deps.db.query(`UPDATE waitlist_entries SET status = 'booked' WHERE id = $1`, [o.entry_id]);
-  return result;
+  // A retried tap on an offer that already worked returns the same booking (idempotency key).
+  if (o.claimed_at) return book();
+  if (o.expires_at <= new Date()) throw new AppError('LINK_EXPIRED', 'This offer has expired');
+
+  // Take the entry first, atomically. One waitlist entry yields at most one booking, even if the
+  // patient holds offers for two freed seats and taps both.
+  const taken = await deps.db.query(
+    `UPDATE waitlist_entries SET status = 'booked' WHERE id = $1 AND status = 'waiting'`,
+    [o.entry_id],
+  );
+  if (taken.rowCount === 0) throw new AppError('ALREADY_BOOKED', 'You already have a time from this waitlist');
+
+  try {
+    const result = await book();
+    await deps.db.query(`UPDATE waitlist_offers SET claimed_at = now() WHERE id = $1`, [o.id]);
+    return result;
+  } catch (err) {
+    // Lost the race for the seat: back in the queue for the next one.
+    await deps.db.query(`UPDATE waitlist_entries SET status = 'waiting' WHERE id = $1`, [o.entry_id]);
+    throw err;
+  }
 }
