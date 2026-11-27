@@ -48,12 +48,54 @@ describe('staff sign-in', () => {
     const { app: limited } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, background: ctx.deps.background, logger: false });
     const codes: number[] = [];
     for (let i = 0; i < 22; i++) {
-      const res = await limited.inject({ method: 'POST', url: '/auth/login', payload: { email: 'x@x.example', password: 'nope' } });
+      // A different email each time, so only the per-address limit is in play.
+      const res = await limited.inject({ method: 'POST', url: '/auth/login', payload: { email: `x${i}@x.example`, password: 'nope' } });
       codes.push(res.statusCode);
     }
     expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
     expect(codes.at(-1)).toBe(429);
     await limited.close();
+  });
+
+  it('ignores a spoofed X-Forwarded-For when no proxy is trusted', async () => {
+    const { app: limited } = await buildApp({ config: ctx.deps.config, db: ctx.db, bus: ctx.deps.bus, background: ctx.deps.background, logger: false });
+    const codes: number[] = [];
+    for (let i = 0; i < 22; i++) {
+      const res = await limited.inject({
+        method: 'POST',
+        url: '/auth/login',
+        headers: { 'x-forwarded-for': `10.0.0.${i}` },
+        payload: { email: `spoof${i}@x.example`, password: 'nope' },
+      });
+      codes.push(res.statusCode);
+    }
+    expect(codes.at(-1)).toBe(429);
+    await limited.close();
+  });
+
+  it('limits failed sign-ins per account, whatever the address', async () => {
+    const { clinicId } = await makeSlot(ctx.db);
+    const staff = await makeStaff(ctx.db, clinicId);
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        remoteAddress: `192.0.2.${i + 1}`,
+        payload: { email: staff.email, password: 'wrong' },
+      });
+      codes.push(res.statusCode);
+    }
+    expect(codes.slice(0, 10).every((c) => c === 401)).toBe(true);
+    expect(codes[10]).toBe(429);
+    // Even the right password is refused until the window passes.
+    const right = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      remoteAddress: '192.0.2.99',
+      payload: { email: staff.email, password: STAFF_PASSWORD },
+    });
+    expect(right.statusCode).toBe(429);
   });
 
   it('keeps every reception route behind a session', async () => {

@@ -123,6 +123,50 @@ describe('waitlist', () => {
     expect(rows).toEqual([{ status: 'skipped' }]);
   });
 
+  it('lets one waitlist entry turn into at most one booking', async () => {
+    // Two seats free up for the same doctor and day; the one waiter gets an offer for each.
+    const a = await fullSlotWithWaitlist(1);
+    const { rows } = await ctx.db.query(
+      `INSERT INTO slots (doctor_id, starts_at, ends_at)
+       SELECT doctor_id, starts_at + interval '15 minutes', ends_at + interval '15 minutes' FROM slots WHERE id = $1
+       RETURNING id`,
+      [a.slotId],
+    );
+    await ctx.db.query(`UPDATE appointments SET status = 'cancelled' WHERE id = $1`, [a.holder.appointment.id]);
+    await ctx.db.query(`UPDATE slots SET booked_count = 0 WHERE id = $1`, [a.slotId]);
+    await offerFreedSeat(ctx.deps, a.slotId);
+    await offerFreedSeat(ctx.deps, rows[0].id);
+    const links = await sendOffers();
+    expect(links).toHaveLength(2);
+
+    const outcomes = [await codeOf(claimOffer(ctx.deps, links[0]!)), await codeOf(claimOffer(ctx.deps, links[1]!))];
+    expect(outcomes).toEqual(['OK', 'ALREADY_BOOKED']);
+  });
+
+  it('stops offering to someone who booked that doctor and day another way', async () => {
+    const { slotId, doctorId, holder } = await fullSlotWithWaitlist(1);
+    const { rows } = await ctx.db.query(
+      `INSERT INTO slots (doctor_id, starts_at, ends_at)
+       SELECT doctor_id, starts_at + interval '15 minutes', ends_at + interval '15 minutes' FROM slots WHERE id = $1
+       RETURNING id`,
+      [slotId],
+    );
+    // Waiter 0 books the other slot directly.
+    await bookSlot(ctx.deps, {
+      slotId: rows[0].id,
+      patientName: 'Waiter 0',
+      patientPhone: phone(0),
+      source: 'online',
+      idempotencyKey: randomUUID(),
+    });
+    const { rows: entry } = await ctx.db.query(`SELECT status FROM waitlist_entries WHERE doctor_id = $1`, [doctorId]);
+    expect(entry[0].status).toBe('booked');
+
+    await ctx.db.query(`UPDATE appointments SET status = 'cancelled' WHERE id = $1`, [holder.appointment.id]);
+    await ctx.db.query(`UPDATE slots SET booked_count = 0 WHERE id = $1`, [slotId]);
+    expect(await offerFreedSeat(ctx.deps, slotId)).toBe(0);
+  });
+
   it('does not offer seats that start too soon to reach', async () => {
     const { slotId, holder } = await fullSlotWithWaitlist(1, 20);
     await ctx.db.query(`UPDATE appointments SET status = 'cancelled' WHERE id = $1`, [holder.appointment.id]);

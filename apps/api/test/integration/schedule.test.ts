@@ -82,6 +82,39 @@ describe('slot generation', () => {
   });
 });
 
+describe('editing hours', () => {
+  it('updates seats and length of existing empty slots, never below what is booked', async () => {
+    const { doctorId, staff } = await setup();
+    await replaceSchedule(ctx.deps, staff, doctorId, everyDay('10:00', '11:00', 1));
+    const [first] = await openSlots(doctorId);
+    await bookSlot(ctx.deps, { slotId: first.id, patientName: 'A', patientPhone: phone(1), source: 'online', idempotencyKey: randomUUID() });
+
+    await replaceSchedule(ctx.deps, staff, doctorId, everyDay('10:00', '11:00', 3));
+    const after = await openSlots(doctorId);
+    expect(after.every((s) => s.capacity === 3)).toBe(true);
+  });
+
+  it('keeps seats set by hand on one slot when the generator runs', async () => {
+    const { doctorId, staff } = await setup();
+    await replaceSchedule(ctx.deps, staff, doctorId, everyDay('10:00', '11:00', 1));
+    const [slot] = await openSlots(doctorId);
+    await ctx.db.query('UPDATE slots SET capacity = 4, capacity_overridden = true WHERE id = $1', [slot.id]);
+
+    await generateAllSlots(ctx.db);
+    const { rows } = await ctx.db.query('SELECT capacity FROM slots WHERE id = $1', [slot.id]);
+    expect(rows[0].capacity).toBe(4);
+  });
+
+  it('rejects overlapping hours on the same day', async () => {
+    const { doctorId, staff } = await setup();
+    const rules = [
+      { weekday: 1, startTime: '09:00', endTime: '12:00', slotMinutes: 15, capacity: 1 },
+      { weekday: 1, startTime: '11:30', endTime: '13:00', slotMinutes: 15, capacity: 1 },
+    ];
+    expect(await codeOf(replaceSchedule(ctx.deps, staff, doctorId, rules))).toBe('VALIDATION_FAILED');
+  });
+});
+
 describe('leave', () => {
   it('closes slots in the range and lists patients who need a call', async () => {
     const { doctorId, staff } = await setup();

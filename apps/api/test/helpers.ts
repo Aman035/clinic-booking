@@ -38,7 +38,7 @@ export function createTestContext(poolSize = 20): TestContext {
 export async function resetDb(db: Db, background?: Background): Promise<void> {
   await background?.drain();
   await db.query(
-    `TRUNCATE waitlist_offers, waitlist_entries, doctor_leave, doctor_schedules, audit_log, staff_sessions, staff, messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
+    `TRUNCATE staff_login_failures, waitlist_offers, waitlist_entries, doctor_leave, doctor_schedules, audit_log, staff_sessions, staff, messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
   );
 }
 

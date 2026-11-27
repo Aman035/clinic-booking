@@ -77,7 +77,8 @@ describe('day stats', () => {
       avgWaitMinutes: 25, // only P0 was called in; early arrival is not counted as waiting
       p90WaitMinutes: 25,
       waitlistFills: 0,
-      messagePaisePerAppointment: 16, // one WhatsApp confirmation each
+      // 4 sent confirmations at 16p = 64p, over the 2 appointments that went ahead
+      messagePaisePerAppointment: 32,
     });
   });
 
