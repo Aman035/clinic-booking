@@ -96,6 +96,8 @@ export interface Doctor {
   name: string;
   specialty: string;
   runningLateMinutes: number;
+  /** Board only: people on the waitlist for this doctor on the board's day. */
+  waiting?: number;
 }
 export interface Slot {
   id: string;

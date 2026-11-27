@@ -28,19 +28,25 @@ export function BookPage() {
   const [booked, setBooked] = useState<Booked | null>(null);
 
   useEffect(() => {
-    api<Clinic[]>('/clinics').then(setClinics).catch((e: ApiError) => setError(e.message));
+    api<Clinic[]>('/clinics')
+      .then(setClinics)
+      .catch((e: ApiError) => setError(e.message));
   }, []);
 
   useEffect(() => {
     if (!clinic) return;
     setDoctors(null);
-    api<Doctor[]>(`/clinics/${clinic.id}/doctors`).then(setDoctors).catch((e: ApiError) => setError(e.message));
+    api<Doctor[]>(`/clinics/${clinic.id}/doctors`)
+      .then(setDoctors)
+      .catch((e: ApiError) => setError(e.message));
   }, [clinic]);
 
   const loadSlots = () => {
     if (!doctor) return;
     setSlots(null);
-    api<Slot[]>(`/doctors/${doctor.id}/slots?date=${day}`).then(setSlots).catch((e: ApiError) => setError(e.message));
+    api<Slot[]>(`/doctors/${doctor.id}/slots?date=${day}`)
+      .then(setSlots)
+      .catch((e: ApiError) => setError(e.message));
   };
   useEffect(loadSlots, [doctor, day]);
 
@@ -49,9 +55,14 @@ export function BookPage() {
       <main className="page">
         <h1>You're booked</h1>
         <TokenSlip startsAt={booked.startsAt} doctor={doctor} clinic={clinic} status="booked" />
-        <p className="lead">We've sent this to your phone on WhatsApp. Use the link in that message to confirm or cancel later.</p>
+        <p className="lead">
+          We've sent this to your phone on WhatsApp. Use the link in that message to confirm or
+          cancel later.
+        </p>
         <div className="actions">
-          <a className="btn btn--primary" href={`#/a/${booked.linkToken}`}>Open my appointment</a>
+          <a className="btn btn--primary" href={`#/a/${booked.linkToken}`}>
+            Open my appointment
+          </a>
         </div>
       </main>
     );
@@ -60,7 +71,11 @@ export function BookPage() {
   return (
     <main className="page">
       <h1>Book a doctor</h1>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
 
       <fieldset className="step">
         <legend>Clinic</legend>
@@ -126,9 +141,13 @@ export function BookPage() {
               </button>
             ))}
           </div>
-          {notice && <p className="error" role="alert">{notice}</p>}
+          {notice && (
+            <p className="error" role="alert">
+              {notice}
+            </p>
+          )}
           {!slots && <p className="muted">Loading times…</p>}
-          {slots?.length === 0 && <p className="muted">No free times on this day. Try another day.</p>}
+          {slots?.length === 0 && <JoinWaitlist doctor={doctor} day={day} />}
           <div className="times" role="group" aria-label="Time">
             {slots?.map((s) => (
               <button
@@ -222,13 +241,87 @@ function DetailsForm({
         </label>
         <label>
           Mobile number
-          <input name="phone" required inputMode="tel" autoComplete="tel" placeholder="98123 45678" />
+          <input
+            name="phone"
+            required
+            inputMode="tel"
+            autoComplete="tel"
+            placeholder="98123 45678"
+          />
         </label>
-        <p className="muted small">We'll send the confirmation to this number on WhatsApp, or SMS if you don't use WhatsApp.</p>
+        <p className="muted small">
+          We'll send the confirmation to this number on WhatsApp, or SMS if you don't use WhatsApp.
+        </p>
       </fieldset>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <button className="btn btn--primary btn--wide" disabled={busy}>
         {busy ? 'Booking…' : `Book ${formatTime(slot.startsAt)}`}
+      </button>
+    </form>
+  );
+}
+
+/** Shown when a day is full. A freed seat is offered to the first people waiting, by message. */
+function JoinWaitlist({ doctor, day }: { doctor: Doctor; day: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [position, setPosition] = useState<number | null>(null);
+  useEffect(() => setPosition(null), [doctor.id, day]);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ position: number }>('/waitlist', {
+        method: 'POST',
+        body: { doctorId: doctor.id, date: day, name: form.get('name'), phone: form.get('phone') },
+        retry: true, // joining twice is harmless
+      });
+      setPosition(res.position);
+    } catch (err) {
+      const e = err as ApiError;
+      setError(
+        e.code === 'VALIDATION_FAILED'
+          ? 'Check your name and enter a 10 digit mobile number.'
+          : e.message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (position !== null) {
+    return (
+      <p className="notice" role="status">
+        You're number {position} on the waitlist. If a time opens with {doctor.name} that day, we'll
+        send you a WhatsApp message with a link to book it.
+      </p>
+    );
+  }
+  return (
+    <form className="waitlist" onSubmit={submit}>
+      <p>No free times on this day. Join the waitlist and we'll message you if one opens up.</p>
+      <label>
+        Name
+        <input name="name" required maxLength={80} autoComplete="name" />
+      </label>
+      <label>
+        Mobile number
+        <input name="phone" required inputMode="tel" autoComplete="tel" placeholder="98123 45678" />
+      </label>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="btn btn--primary btn--wide" disabled={busy}>
+        {busy ? 'Joining…' : 'Join the waitlist'}
       </button>
     </form>
   );

@@ -308,6 +308,7 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                 <th scope="col" key={d.id}>
                   {d.name}
                   <span className="muted small">{d.specialty}</span>
+                  {d.waiting ? <span className="waiting small">{d.waiting} on waitlist</span> : null}
                   <RunningLate doctor={d} />
                   <button className="linklike small" onClick={() => setHoursFor(d)}>
                     Hours and leave

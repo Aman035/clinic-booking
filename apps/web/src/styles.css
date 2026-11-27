@@ -239,3 +239,15 @@ h3 { font-size: 1.05rem; margin: 1.5rem 0 0.25rem; }
 .hours td { padding: 0.2rem; }
 .hours select, .hours input { margin: 0; padding: 0.35rem; }
 .notice ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
+
+.waitlist { background: var(--paper); border: 2px solid var(--line); border-radius: var(--radius); padding: 1rem; }
+.offer { background: var(--token); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1.25rem; }
+.offer__time { font-size: 3rem; font-weight: 800; line-height: 1; margin: 0 0 0.25rem; letter-spacing: -0.03em; }
+.offer__day { font-weight: 600; font-size: 1.1rem; }
+.grid thead .waiting { display: inline-block; margin-top: 0.3rem; background: var(--token-soft); border-radius: 3px; padding: 0 0.35rem; font-weight: 600; }
+
+.inbox-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+.inbox-form label { margin: 0; flex: 1; }
+.inbox { list-style: none; padding: 0; margin: 1.25rem 0 0; display: grid; gap: 0.75rem; }
+.bubble { background: #dcf3e6; border-radius: var(--radius) var(--radius) var(--radius) 4px; padding: 0.6rem 0.8rem; word-break: break-word; }
+.bubble p { margin: 0 0 0.25rem; }
