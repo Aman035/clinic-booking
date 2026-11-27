@@ -57,7 +57,11 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       const json = await res.json().catch(() => ({}));
       if (res.ok) return json as T;
 
-      const err = new ApiError(res.status, json?.error?.code ?? 'UNKNOWN', json?.error?.message ?? res.statusText);
+      const err = new ApiError(
+        res.status,
+        json?.error?.code ?? 'UNKNOWN',
+        json?.error?.message ?? res.statusText,
+      );
       if (opts.auth && res.status === 401) setSession(null);
       if (res.status < 500 || attempt >= retries) throw err;
     } catch (err) {
@@ -80,11 +84,28 @@ export function newIdempotencyKey(): string {
 }
 
 // Shapes returned by the API.
-export interface Clinic { id: string; slug: string; name: string; address: string; timezone: string }
-export interface Doctor { id: string; name: string; specialty: string; runningLateMinutes: number }
-export interface Slot { id: string; startsAt: string; endsAt: string; seatsLeft: number }
+export interface Clinic {
+  id: string;
+  slug: string;
+  name: string;
+  address: string;
+  timezone: string;
+}
+export interface Doctor {
+  id: string;
+  name: string;
+  specialty: string;
+  runningLateMinutes: number;
+}
+export interface Slot {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  seatsLeft: number;
+}
 
-export type AppointmentStatus = 'booked' | 'confirmed' | 'checked_in' | 'completed' | 'no_show' | 'cancelled';
+export type AppointmentStatus =
+  'booked' | 'confirmed' | 'checked_in' | 'completed' | 'no_show' | 'cancelled';
 
 export interface PatientView {
   status: AppointmentStatus;
@@ -115,7 +136,23 @@ export interface StaffAppointment {
   checkedInAt: string | null;
 }
 
-export interface BoardSlot { id: string; doctorId: string; startsAt: string; endsAt: string; capacity: number; bookedCount: number }
+export interface BoardSlot {
+  id: string;
+  doctorId: string;
+  startsAt: string;
+  endsAt: string;
+  capacity: number;
+  bookedCount: number;
+  closed: boolean;
+}
+
+export interface ScheduleRule {
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  slotMinutes: number;
+  capacity: number;
+}
 
 export interface Board {
   clinic: Clinic;

@@ -7,6 +7,7 @@ import {
   type Board,
   type BoardSlot,
   type Doctor,
+  type ScheduleRule,
   type StaffAppointment,
 } from '../api';
 import { formatDay, formatTime, isoDate, STATUS_LABEL } from '../format';
@@ -163,6 +164,7 @@ function useBoard(clinicId: string, date: string) {
         upsertAppointment(appointment);
         markChanged(appointment.id);
       });
+      es.addEventListener('board.changed', () => reload());
       es.addEventListener('slot.updated', (e) => {
         const { slot } = JSON.parse((e as MessageEvent).data) as { slot: BoardSlot };
         setBoard(
@@ -201,6 +203,7 @@ function ClinicBoard({ session }: { session: StaffSession }) {
   const [date, setDate] = useState(isoDate(0));
   const { board, error, live, flash, upsertAppointment } = useBoard(clinicId, date);
   const [booking, setBooking] = useState<{ slot: BoardSlot; doctor: Doctor } | null>(null);
+  const [hoursFor, setHoursFor] = useState<Doctor | null>(null);
 
   const rows = useMemo(() => {
     if (!board) return [];
@@ -306,6 +309,9 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                   {d.name}
                   <span className="muted small">{d.specialty}</span>
                   <RunningLate doctor={d} />
+                  <button className="linklike small" onClick={() => setHoursFor(d)}>
+                    Hours and leave
+                  </button>
                 </th>
               ))}
             </tr>
@@ -329,14 +335,18 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                         onChange={upsertAppointment}
                       />
                     ))}
-                    {slot &&
-                      slot.bookedCount < slot.capacity &&
-                      new Date(slot.startsAt).getTime() > now && (
-                        <button className="add" onClick={() => setBooking({ slot, doctor })}>
-                          Book
-                          {slot.capacity > 1 ? ` (${slot.capacity - slot.bookedCount} left)` : ''}
-                        </button>
-                      )}
+                    {slot?.closed && <p className="closed small">Closed</p>}
+                    {slot && !slot.closed && new Date(slot.startsAt).getTime() > now && (
+                      <div className="slot-tools">
+                        {slot.bookedCount < slot.capacity && (
+                          <button className="add" onClick={() => setBooking({ slot, doctor })}>
+                            Book
+                            {slot.capacity > 1 ? ` (${slot.capacity - slot.bookedCount} left)` : ''}
+                          </button>
+                        )}
+                        <SeatsControl slot={slot} />
+                      </div>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -348,6 +358,7 @@ function ClinicBoard({ session }: { session: StaffSession }) {
       {booking && (
         <PhoneBooking {...booking} onClose={() => setBooking(null)} onBooked={upsertAppointment} />
       )}
+      {hoursFor && <HoursAndLeave doctor={hoursFor} onClose={() => setHoursFor(null)} />}
     </main>
   );
 }
@@ -431,6 +442,267 @@ function AppointmentChip({
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+/** The doctor's overbooking choice for one slot. Cannot go below the seats already taken. */
+function SeatsControl({ slot }: { slot: BoardSlot }) {
+  const [error, setError] = useState(false);
+  const set = (capacity: number) => {
+    setError(false);
+    // The board updates from the slot.updated event.
+    api(`/reception/slots/${slot.id}/capacity`, {
+      method: 'PUT',
+      body: { capacity },
+      auth: true,
+    }).catch(() => setError(true));
+  };
+  return (
+    <label className="seats small">
+      <span className="visually-hidden">Seats</span>
+      <select
+        value={slot.capacity}
+        onChange={(e) => set(Number(e.target.value))}
+        aria-invalid={error}
+      >
+        {[1, 2, 3, 4].map((n) => (
+          <option key={n} value={n} disabled={n < slot.bookedCount}>
+            {n} {n === 1 ? 'seat' : 'seats'}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** Weekly hours and leave for one doctor. Slots follow automatically. */
+function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => void }) {
+  const [rules, setRules] = useState<ScheduleRule[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [affected, setAffected] = useState<StaffAppointment[] | null>(null);
+
+  useEffect(() => {
+    api<{ rules: ScheduleRule[] }>(`/reception/doctors/${doctor.id}/schedule`, { auth: true })
+      .then((r) => setRules(r.rules))
+      .catch((e: ApiError) => setError(e.message));
+  }, [doctor.id]);
+
+  const update = (i: number, patch: Partial<ScheduleRule>) =>
+    setRules((rs) => rs && rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  async function saveHours() {
+    setError(null);
+    setSaved(false);
+    try {
+      const r = await api<{ rules: ScheduleRule[] }>(`/reception/doctors/${doctor.id}/schedule`, {
+        method: 'PUT',
+        body: { rules },
+        auth: true,
+      });
+      setRules(r.rules);
+      setSaved(true);
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  }
+
+  async function addLeave(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setError(null);
+    try {
+      const r = await api<{ affected: StaffAppointment[] }>(
+        `/reception/doctors/${doctor.id}/leave`,
+        {
+          method: 'POST',
+          body: { startsOn: form.get('startsOn'), endsOn: form.get('endsOn') },
+          auth: true,
+        },
+      );
+      setAffected(r.affected);
+    } catch (err) {
+      setError((err as ApiError).message);
+    }
+  }
+
+  return (
+    <div
+      className="sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Hours and leave for ${doctor.name}`}
+      onKeyDown={(e) => e.key === 'Escape' && onClose()}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="sheet__panel sheet__panel--wide">
+        <h2>{doctor.name}</h2>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <h3>Leave</h3>
+        <p className="muted small">
+          Closes the doctor's slots on these days so nobody new can book them.
+        </p>
+        <form className="leave-form" onSubmit={addLeave}>
+          <label>
+            From
+            <input type="date" name="startsOn" required min={isoDate(0)} />
+          </label>
+          <label>
+            To
+            <input type="date" name="endsOn" required min={isoDate(0)} />
+          </label>
+          <button className="btn btn--primary">Add leave</button>
+        </form>
+        {affected && affected.length === 0 && (
+          <p className="lead">Leave added. No patients were booked on those days.</p>
+        )}
+        {affected && affected.length > 0 && (
+          <div className="notice">
+            <p>
+              Leave added. {affected.length} {affected.length === 1 ? 'patient is' : 'patients are'}{' '}
+              still booked on those days. Call them, or cancel from the board (they get a message).
+            </p>
+            <ul>
+              {affected.map((a) => (
+                <li key={a.id}>
+                  {a.patientName}, {a.patientPhone.replace('+91', '')}, {formatTime(a.startsAt)} on{' '}
+                  {formatDay(a.startsAt)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <h3>Weekly hours</h3>
+        {!rules && !error && <p className="muted">Loading…</p>}
+        {rules && (
+          <>
+            <table className="hours">
+              <thead>
+                <tr>
+                  <th>Day</th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th>Slot</th>
+                  <th>Seats</th>
+                  <th>
+                    <span className="visually-hidden">Remove</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rules.map((r, i) => (
+                  <tr key={i}>
+                    <td>
+                      <select
+                        aria-label="Day"
+                        value={r.weekday}
+                        onChange={(e) => update(i, { weekday: Number(e.target.value) })}
+                      >
+                        {WEEKDAYS.map((d, k) => (
+                          <option key={d} value={k + 1}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        aria-label="From"
+                        type="time"
+                        value={r.startTime}
+                        onChange={(e) => update(i, { startTime: e.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        aria-label="To"
+                        type="time"
+                        value={r.endTime}
+                        onChange={(e) => update(i, { endTime: e.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        aria-label="Slot length"
+                        value={r.slotMinutes}
+                        onChange={(e) => update(i, { slotMinutes: Number(e.target.value) })}
+                      >
+                        {[10, 15, 20, 30].map((m) => (
+                          <option key={m} value={m}>
+                            {m} min
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label="Seats per slot"
+                        value={r.capacity}
+                        onChange={(e) => update(i, { capacity: Number(e.target.value) })}
+                      >
+                        {[1, 2, 3, 4].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <button
+                        className="linklike"
+                        onClick={() => setRules(rules.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="actions">
+              <button
+                className="btn btn--quiet"
+                onClick={() =>
+                  setRules([
+                    ...rules,
+                    {
+                      weekday: 1,
+                      startTime: '09:00',
+                      endTime: '13:00',
+                      slotMinutes: 15,
+                      capacity: 1,
+                    },
+                  ])
+                }
+              >
+                Add hours
+              </button>
+              <button className="btn btn--primary" onClick={saveHours}>
+                Save hours
+              </button>
+            </div>
+            {saved && (
+              <p className="lead" role="status">
+                Saved. Empty slots outside these hours are closed; slots with patients are kept.
+              </p>
+            )}
+          </>
+        )}
+        <div className="actions">
+          <button className="btn btn--quiet" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

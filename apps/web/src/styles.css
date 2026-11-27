@@ -222,3 +222,20 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); outline:
 }
 
 .linklike { background: none; border: 0; padding: 0; color: var(--green-dark); text-decoration: underline; cursor: pointer; font: inherit; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+h3 { font-size: 1.05rem; margin: 1.5rem 0 0.25rem; }
+.closed { color: var(--ink-soft); font-style: italic; margin: 0; }
+.slot-tools { display: flex; gap: 0.35rem; align-items: stretch; }
+.slot-tools .add { flex: 1; }
+.seats { margin: 0; font-weight: 400; }
+.seats select { margin: 0; padding: 0.15rem 0.3rem; width: auto; font-size: 0.8rem; height: 100%; }
+.grid thead .linklike { display: block; margin-top: 0.35rem; font-weight: 400; }
+.sheet__panel--wide { width: min(40rem, 100%); }
+.leave-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+.leave-form label { margin: 0; }
+.hours { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.hours th { text-align: left; font-weight: 600; padding: 0.25rem; }
+.hours td { padding: 0.2rem; }
+.hours select, .hours input { margin: 0; padding: 0.35rem; }
+.notice ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
