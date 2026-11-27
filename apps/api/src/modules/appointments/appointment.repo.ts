@@ -110,11 +110,12 @@ export interface SlotRow {
   endsAt: string;
   capacity: number;
   bookedCount: number;
+  closed: boolean;
 }
 
 export async function getSlot(q: Queryable, id: string): Promise<SlotRow | null> {
   const { rows } = await q.query(
-    `SELECT id, doctor_id, starts_at, ends_at, capacity, booked_count FROM slots WHERE id = $1`,
+    `SELECT id, doctor_id, starts_at, ends_at, capacity, booked_count, closed_at FROM slots WHERE id = $1`,
     [id],
   );
   const r = rows[0];
@@ -126,6 +127,7 @@ export async function getSlot(q: Queryable, id: string): Promise<SlotRow | null>
         endsAt: r.ends_at.toISOString(),
         capacity: r.capacity,
         bookedCount: r.booked_count,
+        closed: r.closed_at !== null,
       }
     : null;
 }

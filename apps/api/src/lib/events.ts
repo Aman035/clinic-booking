@@ -9,7 +9,9 @@ import { Redis } from 'ioredis';
 export type ClinicEvent =
   | { type: 'appointment.upserted'; clinicId: string; appointment: unknown }
   | { type: 'slot.updated'; clinicId: string; slot: unknown }
-  | { type: 'doctor.updated'; clinicId: string; doctor: unknown };
+  | { type: 'doctor.updated'; clinicId: string; doctor: unknown }
+  /** Many slots changed at once (schedule or leave). Screens reload the board. */
+  | { type: 'board.changed'; clinicId: string };
 
 export interface EventBus {
   publish(event: ClinicEvent): Promise<void>;

@@ -6,6 +6,7 @@ import { Redis } from 'ioredis';
 import { MemoryEventBus, RedisEventBus, type EventBus } from './lib/events.js';
 import { MockProvider } from './modules/messaging/provider.js';
 import { startMessageWorker } from './modules/messaging/worker.js';
+import { startSlotGenerator } from './modules/schedule/schedule.service.js';
 import { buildApp } from './server.js';
 
 async function main(): Promise<void> {
@@ -27,10 +28,13 @@ async function main(): Promise<void> {
     ? startMessageWorker(deps, new MockProvider((m) => app.log.info(m)))
     : async () => undefined;
 
+  const stopGenerator = startSlotGenerator(deps);
+
   await app.listen({ host: config.HOST, port: config.PORT });
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
+    stopGenerator();
     await stopWorker();
     await app.close();
     await bus.close();

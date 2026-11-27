@@ -94,6 +94,7 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
         AND d.id = s.doctor_id
         AND s.booked_count < s.capacity
         AND s.starts_at > now()
+        AND s.closed_at IS NULL
         AND ($2::uuid IS NULL OR d.clinic_id = $2)
   RETURNING s.doctor_id, d.clinic_id, s.starts_at, s.ends_at`,
     [input.slotId, input.staff?.clinicId ?? null],
@@ -173,6 +174,7 @@ async function explainNoSeat(tx: PoolClient, slotId: string, clinicScope?: strin
     if (rows[0]?.clinic_id !== clinicScope) return new AppError('NOT_FOUND', 'Slot not found');
   }
   if (new Date(slot.startsAt) <= new Date()) return new AppError('SLOT_IN_PAST', 'Slot has already started');
+  if (slot.closed) return new AppError('SLOT_CLOSED', 'The doctor is not available at this time');
   return new AppError('SLOT_FULL', 'Slot is no longer available');
 }
 

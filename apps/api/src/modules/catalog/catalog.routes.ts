@@ -48,7 +48,7 @@ export function catalogRoutes(app: FastifyInstance, deps: Deps): void {
               capacity - booked_count AS "seatsLeft"
          FROM slots
         WHERE doctor_id = $1 AND starts_at >= $2 AND starts_at < $3 AND starts_at > now()
-          AND booked_count < capacity
+          AND booked_count < capacity AND closed_at IS NULL
         ORDER BY starts_at`,
       [doctorId, from, to],
     );

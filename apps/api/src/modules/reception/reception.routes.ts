@@ -11,6 +11,7 @@ import { audit } from '../audit/audit.js';
 import { authenticate, issueStreamTicket, verifyStreamTicket, type StaffPrincipal } from '../auth/auth.service.js';
 import { manageUrl } from '../booking/booking.routes.js';
 import { bookSlot } from '../booking/booking.service.js';
+import { addLeave, getSchedule, replaceSchedule } from '../schedule/schedule.service.js';
 import type { StreamHub } from './stream-hub.js';
 
 declare module 'fastify' {
@@ -57,7 +58,7 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       ),
       deps.db.query(
         `SELECT s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",
-                s.capacity, s.booked_count AS "bookedCount"
+                s.capacity, s.booked_count AS "bookedCount", s.closed_at IS NOT NULL AS closed
            FROM slots s JOIN doctors d ON d.id = s.doctor_id
           WHERE d.clinic_id = $1 AND s.starts_at >= $2 AND s.starts_at < $3
           ORDER BY s.starts_at`,
@@ -198,6 +199,43 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
       .publish({ type: 'doctor.updated', clinicId: staff.clinicId, doctor })
       .catch((err) => deps.log.warn({ err }, 'failed to publish doctor update'));
     return doctor;
+  });
+
+  const Rule = z
+    .object({
+      weekday: z.number().int().min(1).max(7),
+      startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      slotMinutes: z.number().int().min(5).max(120),
+      capacity: z.number().int().min(1).max(10),
+    })
+    .refine((r) => r.endTime > r.startTime, 'endTime must be after startTime');
+
+  app.get('/reception/doctors/:id/schedule', async (req) => {
+    const { id } = z.object({ id: Uuid }).parse(req.params);
+    return getSchedule(deps, staffOf(req), id);
+  });
+
+  /** Replace the doctor's weekly hours. Future empty slots follow; booked ones are left alone. */
+  app.put('/reception/doctors/:id/schedule', async (req) => {
+    const { id } = z.object({ id: Uuid }).parse(req.params);
+    const { rules } = z.object({ rules: z.array(Rule).max(50) }).parse(req.body);
+    const result = await replaceSchedule(deps, staffOf(req), id, rules);
+    await deps.bus
+      .publish({ type: 'board.changed', clinicId: staffOf(req).clinicId })
+      .catch((err) => deps.log.warn({ err }, 'failed to publish board change'));
+    return result;
+  });
+
+  /** Mark leave: closes the doctor's slots in the range and lists patients who need a call. */
+  app.post('/reception/doctors/:id/leave', async (req) => {
+    const { id } = z.object({ id: Uuid }).parse(req.params);
+    const { startsOn, endsOn } = z.object({ startsOn: IsoDate, endsOn: IsoDate }).parse(req.body);
+    const result = await addLeave(deps, staffOf(req), id, startsOn, endsOn);
+    await deps.bus
+      .publish({ type: 'board.changed', clinicId: staffOf(req).clinicId })
+      .catch((err) => deps.log.warn({ err }, 'failed to publish board change'));
+    return result;
   });
 
   /** Recent changes at this clinic, newest first: who did what to which appointment. */

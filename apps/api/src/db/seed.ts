@@ -1,11 +1,12 @@
 import { pathToFileURL } from 'node:url';
-import { localDate, zonedTime } from '../lib/time.js';
 import { hashPassword } from '../lib/passwords.js';
+import { generateAllSlots } from '../modules/schedule/schedule.service.js';
 import { createPool, type Db } from './pool.js';
 
 /**
- * Demo data: three clinics, a handful of doctors, and 15 minute slots for the next 7 days.
- * Idempotent, so it is safe to run on every start; it tops up slots as days roll forward.
+ * Demo data: three clinics, a handful of doctors with weekly hours, and one receptionist login
+ * per clinic. Slots are generated from the hours by the schedule module. Idempotent, so it is safe
+ * to run on every start.
  * The clinics are made up.
  */
 const TZ = 'Asia/Kolkata';
@@ -31,12 +32,12 @@ const DOCTORS = [
  */
 const DEMO_STAFF_PASSWORD = process.env.SEED_STAFF_PASSWORD ?? 'clinic-demo-123';
 
-const SESSIONS = [
-  { from: '09:00', to: '13:00', overbook: true },
-  { from: '17:00', to: '20:00', overbook: false },
+/** Working hours for every seeded doctor, Monday to Saturday. Sundays off. */
+const WEEKLY_HOURS = [
+  { startTime: '09:00', endTime: '13:00', overbook: true },
+  { startTime: '17:00', endTime: '20:00', overbook: false },
 ];
 const SLOT_MINUTES = 15;
-const DAYS = 7;
 
 export async function seed(db: Db): Promise<void> {
   for (const c of CLINICS) {
@@ -65,36 +66,21 @@ export async function seed(db: Db): Promise<void> {
     );
   }
 
-  const doctorIds: string[] = [];
-  const starts: Date[] = [];
-  const ends: Date[] = [];
-  const capacities: number[] = [];
-  const today = new Date();
-
-  for (let day = 0; day < DAYS; day++) {
-    const date = localDate(new Date(today.getTime() + day * 86_400_000), TZ);
-    for (const d of DOCTORS) {
-      for (const s of SESSIONS) {
-        let t = zonedTime(date, s.from, TZ);
-        const end = zonedTime(date, s.to, TZ);
-        while (t < end) {
-          const next = new Date(t.getTime() + SLOT_MINUTES * 60_000);
-          doctorIds.push(d.id);
-          starts.push(t);
-          ends.push(next);
-          capacities.push(s.overbook ? d.capacity : 1);
-          t = next;
-        }
+  for (const d of DOCTORS) {
+    const has = await db.query('SELECT 1 FROM doctor_schedules WHERE doctor_id = $1 LIMIT 1', [d.id]);
+    if (has.rowCount) continue;
+    for (let weekday = 1; weekday <= 6; weekday++) {
+      for (const h of WEEKLY_HOURS) {
+        await db.query(
+          `INSERT INTO doctor_schedules (doctor_id, weekday, start_time, end_time, slot_minutes, capacity)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [d.id, weekday, h.startTime, h.endTime, SLOT_MINUTES, h.overbook ? d.capacity : 1],
+        );
       }
     }
   }
 
-  await db.query(
-    `INSERT INTO slots (doctor_id, starts_at, ends_at, capacity)
-     SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[], $4::smallint[])
-     ON CONFLICT (doctor_id, starts_at) DO NOTHING`,
-    [doctorIds, starts, ends, capacities],
-  );
+  await generateAllSlots(db);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
