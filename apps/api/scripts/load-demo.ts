@@ -5,6 +5,9 @@
  *   API_URL=https://... npm run demo   # against a deployed API
  *   ATTEMPTS=500 npm run demo
  *
+ * It signs in as a seeded receptionist (DEMO_STAFF_EMAIL / DEMO_STAFF_PASSWORD) only to read the
+ * clinic board afterwards and verify the result from the server's side.
+ *
  * Steps: pick a free single-seat slot, book it, cancel it (the slot is now "freed"), then fire
  * N bookings for it from N different patients in the same tick, and check the outcome both from
  * the HTTP responses and from the server's own view of the slot.
@@ -13,6 +16,9 @@ import { randomUUID } from 'node:crypto';
 
 const API = (process.env.API_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const ATTEMPTS = Number(process.env.ATTEMPTS ?? 200);
+const STAFF_EMAIL = process.env.DEMO_STAFF_EMAIL ?? 'reception@koramangala.example';
+const STAFF_PASSWORD = process.env.DEMO_STAFF_PASSWORD ?? process.env.SEED_STAFF_PASSWORD ?? 'clinic-demo-123';
+let authHeader: Record<string, string> = {};
 
 interface Slot { id: string; startsAt: string; seatsLeft: number }
 interface Clinic { id: string; name: string; timezone: string }
@@ -34,8 +40,19 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? 0;
 }
 
-async function findSingleSeatSlot(): Promise<{ clinic: Clinic; doctor: Doctor; slot: Slot; date: string }> {
-  const { body: clinics } = await api<Clinic[]>('/clinics');
+async function signIn(): Promise<string> {
+  const res = await api<{ token: string; staff: { clinicId: string } }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: STAFF_EMAIL, password: STAFF_PASSWORD }),
+  });
+  if (res.status !== 200) throw new Error(`could not sign in as ${STAFF_EMAIL} (${res.status}). Set DEMO_STAFF_EMAIL / DEMO_STAFF_PASSWORD.`);
+  authHeader = { authorization: `Bearer ${res.body.token}` };
+  return res.body.staff.clinicId;
+}
+
+async function findSingleSeatSlot(clinicId: string): Promise<{ clinic: Clinic; doctor: Doctor; slot: Slot; date: string }> {
+  const { body: all } = await api<Clinic[]>('/clinics');
+  const clinics = all.filter((c) => c.id === clinicId);
   for (let day = 1; day <= 6; day++) {
     for (const clinic of clinics) {
       const date = new Intl.DateTimeFormat('en-CA', { timeZone: clinic.timezone }).format(
@@ -47,7 +64,8 @@ async function findSingleSeatSlot(): Promise<{ clinic: Clinic; doctor: Doctor; s
         const free = slots.filter((s) => s.seatsLeft === 1);
         // Board check: only use slots with capacity 1, so "exactly one" is the right expectation.
         const board = await api<{ slots: Array<{ id: string; capacity: number }> }>(
-          `/reception/clinics/${clinic.id}/board?date=${date}`,
+          `/reception/board?date=${date}`,
+          { headers: authHeader },
         );
         const singles = new Set(board.body.slots.filter((s) => s.capacity === 1).map((s) => s.id));
         const candidates = free.filter((s) => singles.has(s.id));
@@ -63,7 +81,8 @@ async function findSingleSeatSlot(): Promise<{ clinic: Clinic; doctor: Doctor; s
 
 async function main(): Promise<void> {
   console.log(`\nLoad demo against ${API}\n`);
-  const { clinic, doctor, slot, date } = await findSingleSeatSlot();
+  const clinicId = await signIn();
+  const { clinic, doctor, slot, date } = await findSingleSeatSlot(clinicId);
   const when = new Intl.DateTimeFormat('en-IN', { timeZone: clinic.timezone, dateStyle: 'medium', timeStyle: 'short' })
     .format(new Date(slot.startsAt));
   console.log(`Slot:   ${doctor.name}, ${clinic.name}, ${when} (capacity 1)`);
@@ -114,7 +133,7 @@ async function main(): Promise<void> {
   const board = await api<{
     slots: Array<{ id: string; capacity: number; bookedCount: number }>;
     appointments: Array<{ slotId: string; status: string }>;
-  }>(`/reception/clinics/${clinic.id}/board?date=${date}`);
+  }>(`/reception/board?date=${date}`, { headers: authHeader });
   const serverSlot = board.body.slots.find((s) => s.id === slot.id);
   const live = board.body.appointments.filter((a) => a.slotId === slot.id && a.status !== 'cancelled').length;
 
