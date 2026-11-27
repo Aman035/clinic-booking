@@ -1,0 +1,30 @@
+/**
+ * Message bodies. Mirrors what would be registered as WhatsApp utility templates and SMS DLT
+ * templates. Only clinic, doctor, time and the link. Never the patient's reason for the visit.
+ */
+export interface TemplateData {
+  clinicName: string;
+  doctorName: string;
+  startsAt: Date;
+  timezone: string;
+  link: string;
+}
+
+function when(d: TemplateData): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: d.timezone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(d.startsAt);
+}
+
+export function bookingConfirmation(d: TemplateData): string {
+  return `Your appointment with ${d.doctorName} at ${d.clinicName} is booked for ${when(d)}. Confirm or cancel: ${d.link}`;
+}
+
+export function reminder(d: TemplateData): string {
+  return `Reminder: ${d.doctorName} at ${d.clinicName}, ${when(d)}. Please confirm, or cancel so someone else can have the slot: ${d.link}`;
+}
