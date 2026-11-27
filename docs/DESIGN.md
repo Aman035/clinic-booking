@@ -58,9 +58,8 @@ It has to work at today's scale (400 clinics) and at 1,500 clinics in 18 months.
 |---|---|
 | F9 | Staff sign in; each receptionist only sees and changes their own clinic; changes are audited |
 | F10 | Slots come from each doctor's weekly hours; leave closes slots before patients book them |
-| F11 | A full day has a waitlist; a freed seat is offered to the people waiting |
-| F12 | The receptionist can mark a doctor as running late; patients see it on their link |
-| F13 | The day's goal metrics (wait, no-shows, cancellations, message cost) are visible on the board |
+| F11 | The receptionist can mark a doctor as running late; patients see it on their link |
+| F12 | The day's goal metrics (wait, no-shows, cancellations, message cost) are visible on the board |
 
 **Out of scope:** payments, rescheduling as one action, real messaging providers (mocked behind an
 interface), OTP verification of phone numbers, multiple languages.
@@ -103,7 +102,7 @@ interface), OTP verification of phone numbers, multiple languages.
 | Read : write ratio | browsing clinics, doctors, a few slot lists per booking | **~10 : 1** |
 | Peak reads | 17 x 10, and 85 x 10 in a burst | **~170 / s, up to ~850 / s** |
 | Link opens | ~2 per appointment (after the confirmation, again after the reminder) | **~140k / day** |
-| Messages | 2 per appointment, plus clinic-cancellation notices and waitlist offers | **~150k / day**, peaks of 30 to 50 / s when reminders cluster |
+| Messages | 2 per appointment, plus clinic-cancellation notices | **~150k / day**, peaks of 30 to 50 / s when reminders cluster |
 | Live screens | 1,500 SSE connections | ~60 heartbeats / s, ~3 events per appointment: **~210k events / day** |
 
 Takeaways: writes are small (a single Postgres primary handles hundreds of these transactions a
@@ -124,7 +123,7 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 
 - A slot list is ~28 slots x ~120 B = **~3.5 KB**. At 850 reads/s that is ~3 MB/s (~24 Mbps).
   Trivial, and most of it can be served from cache.
-- Patient page assets: 14 KB JS + 4 KB CSS gzipped, served from a CDN, cached after first load.
+- Patient page assets: 13 KB JS + 4 KB CSS gzipped, served from a CDN, cached after first load.
 - Database connections: 3 API instances x 20 = 60. Fine for one primary; PgBouncer once instances
   autoscale.
 
@@ -156,7 +155,7 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 | GET | `/reception/stream?ticket=` | staff | SSE: live changes for the clinic |
 | POST | `/reception/appointments/:id/:action` | staff | check in, call in, done, no-show, cancel |
 
-The full list (waitlist, schedules, leave, auth, audit) is in the
+The full list (schedules, leave, auth, audit) is in the
 [README](../README.md#reference).
 
 ### 4.3 Example: a booking and its retry
@@ -184,7 +183,7 @@ and `"replayed": true`. The same key with a different slot or phone returns
 ```mermaid
 flowchart LR
   subgraph Clients
-    P[Patient phone<br/>14 KB JS, static]
+    P[Patient phone<br/>13 KB JS, static]
     R[Receptionist screen<br/>SSE]
   end
 
@@ -225,7 +224,7 @@ country; there is no need for multi-region active-active at this size.
 
 | Component | Role | Built here? |
 |---|---|---|
-| **Static web app on a CDN** | Patient pages and the board. 14 KB of JS for patients; the board is a separate chunk | Yes (GitHub Pages ready) |
+| **Static web app on a CDN** | Patient pages and the board. 13 KB of JS for patients; the board is a separate chunk | Yes (GitHub Pages ready) |
 | **API** (Node, Fastify) | Stateless. Any instance serves any request, including SSE. Autoscale on p95 latency and CPU | Yes |
 | **Postgres** | Source of truth for slots, appointments, links, the message schedule and the audit log. Holds the double-booking guarantee | Yes |
 | **PgBouncer** | Transaction pooling so autoscaled instances do not exhaust connections | No, needed at scale |
@@ -247,8 +246,6 @@ erDiagram
   patients ||--o{ appointments : books
   appointments ||--|| appointment_links : "has one"
   appointments ||--o{ messages : schedules
-  doctors ||--o{ waitlist_entries : "waited for"
-  waitlist_entries ||--o{ waitlist_offers : "offered"
 
   slots {
     uuid id
@@ -273,7 +270,7 @@ erDiagram
   }
   messages {
     bigint id
-    text kind "confirmation | reminder | cancellation | waitlist_offer"
+    text kind "confirmation | reminder | cancellation"
     text channel "whatsapp | sms"
     timestamptz send_at
     text status
@@ -293,8 +290,8 @@ appointment, link and scheduled messages, then commit. After commit, publish to 
 board updates. Details in [6.1](#61-never-double-book).
 
 **Cancel by link.** The link holds an opaque token. The API looks up its SHA-256,
-checks expiry, and applies the action in one transaction. Cancel frees the seat, skips pending
-messages, and offers the seat to the waitlist.
+checks expiry, and applies the action in one transaction. Cancel frees the seat and skips pending
+messages, in one transaction.
 
 **Phone booking.** The same booking function with `source = 'phone'` and a staff-only visit reason.
 The patient gets the same link, so from then on both kinds of booking behave identically.
@@ -305,10 +302,6 @@ every 60 seconds, so a missed event costs at most a minute of staleness, never w
 **Reminders.** Scheduled in the booking transaction: a confirmation now, one reminder 24 h before
 (or 2 h before for same-day bookings). Workers claim due rows with `SKIP LOCKED`, send WhatsApp
 first and fall back to SMS with backoff, and never send for an appointment that is no longer live.
-
-**Waitlist.** When a seat frees up, the first three people waiting get an offer link. Claims go
-through the normal booking path, so exactly one wins. Offers are not holds (see
-[section 7](#7-drawbacks) for the trade-off).
 
 ## 6. Deep dives
 
@@ -396,7 +389,7 @@ appointment is a query (shown on the board), not a guess.
 
 ### 6.3 The 2-second booking screen at peak
 
-- Static assets from a CDN: 14 KB of JS gzipped (Preact runtime in production), no web fonts.
+- Static assets from a CDN: 13 KB of JS gzipped (Preact runtime in production), no web fonts.
 - The slot list is one indexed query (`slots (doctor_id, starts_at)`) sent with
   `Cache-Control: max-age=5`; at scale it is served from Redis or the CDN edge. Staleness is safe
   because the booking re-checks capacity atomically.
@@ -427,13 +420,12 @@ Honest weaknesses of the design as built, and what each costs:
 
 | Drawback | Impact | Mitigation today |
 |---|---|---|
-| **Post-commit work is best effort** (events, waitlist offers run after the response, in memory) | A crash right after a cancellation loses that seat's waitlist offer; a dropped event is up to a minute late on the board | Graceful shutdown drains in-flight work; boards resync every 60 s |
+| **Events are published after commit, best effort** (run after the response, in memory) | A dropped event is up to a minute late on the board | Graceful shutdown drains in-flight work; boards resync every 60 s |
 | **Postgres doubles as the message queue** | Polling every 2 s; dispatch competes with booking traffic for the primary | Volume is small (~150k/day); `SKIP LOCKED` keeps workers from blocking each other |
 | **No OTP on the patient's phone** | Anyone can book with someone else's number, including 3 bookings to lock them out of online booking | Per-number cap, rate limits; they can still book by phone |
 | **Phone number is the patient identity** | A shared family phone maps to one patient record | Name kept per record; dependants are future work |
 | **Every instance receives every clinic's events** | Fan-out cost grows with total events, not with screens per instance | Fine at ~210k events/day |
 | **Hot slot = one row lock queue** | 1,000 people on one slot wait on each other, a few ms each | Resolves in well under a second; acceptable |
-| **Waitlist offers are not holds** | A waiter can tap and find the seat gone | Deliberate: no held state, no timers, no empty seats while a message is ignored; three offers fill it faster |
 | **Slot reads hit the primary** | Read load and booking writes share one database | Fine at today's scale; replica and cache at 18 months |
 | **Single region** | A regional outage takes the system down | Multi-AZ within the region; the 99.9% target allows it |
 | **Staff sessions in localStorage** | An XSS bug could read a token | The app renders no HTML from data; sessions expire in 12 h |
@@ -462,7 +454,8 @@ in front can reject obvious losers before Postgres; Postgres stays the judge.
 
 | Improvement | Why |
 |---|---|
-| **Transactional outbox** for events and waitlist offers | Closes the best-effort gap in section 7 |
+| **Transactional outbox** for events | Closes the best-effort gap in section 7 |
+| **Waitlist** | When a day is full, offer a freed seat to the first few people waiting, by message, through the same booking path (first tap wins, no holds). Turns cancellations into filled slots |
 | **OTP on online booking** | Stops number squatting and proves the patient owns the number the link goes to |
 | **Hindi and regional languages** in templates and UI | Reach, and fewer missed messages |
 | **Offline-tolerant patient page** | Cache the last view so the appointment opens with no signal |
@@ -487,10 +480,10 @@ clinic hours. Close behind:
 | Connected SSE screens per clinic | A clinic at zero during hours means its screen is down |
 
 Product metrics come straight from the data: the board's day numbers (wait, no-shows,
-cancellations by who, waitlist refills, message cost per appointment) are one query per clinic per
+cancellations by who, message cost per appointment) are one query per clinic per
 day. At scale the same query feeds a nightly rollup against the read replica.
 
-Logs are structured JSON. Link tokens, offer tokens, stream tickets and phone numbers are scrubbed
+Logs are structured JSON. Link tokens, stream tickets and phone numbers are scrubbed
 from request logs.
 
 ## 10. Security and privacy

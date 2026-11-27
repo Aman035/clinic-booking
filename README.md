@@ -88,7 +88,7 @@ updates again and the seat is free.
 | Works for patients booked over the phone | The receptionist books on the board; the patient gets the identical link and flow |
 | No extra work for staff; the screen is the source of truth | Patient bookings and cancellations land on the board live. Staff do nothing to see them |
 | Never double-booked unless the doctor overbooks | One conditional `UPDATE` plus a `CHECK` constraint; per-slot `capacity` for overbooking. Proven by the load demo and concurrency tests |
-| Works on an ₹8,000 phone on patchy data | 14 KB of JS and 4 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
+| Works on an ₹8,000 phone on patchy data | 13 KB of JS and 4 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
 | Health data: links show the minimum | The link page shows clinic, doctor, time, status and actions. No name, phone or reason. Tests assert the exact keys and check the reason never appears in views or messages |
 | Messaging under ₹1 per appointment | Two utility messages, WhatsApp first: ₹0.38 normally, ₹0.78 worst case with SMS fallback, both with GST. Sourced prices in [design 6.2](docs/DESIGN.md#62-messaging-and-the-1-budget) |
 
@@ -103,7 +103,7 @@ attendance confirmation were wanted, it would be one optional button in the day-
 ```mermaid
 flowchart LR
   subgraph Browser
-    P["Patient pages<br/>14 KB JS gzipped"]
+    P["Patient pages<br/>13 KB JS gzipped"]
     R["Receptionist board<br/>lazy-loaded chunk"]
   end
 
@@ -279,7 +279,7 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 
 | Goal | What moves it | Metric to watch |
 |---|---|---|
-| **No-shows 22% to 12%** | The confirmation and a reminder the day before both carry a one-tap cancel, so people who can't come cancel instead of not turning up, and the waitlist refills the seat | No-shows and seats refilled from the waitlist, shown on the board per day; cancellations made more than 2 h ahead |
+| **No-shows 22% to 12%** | The confirmation and a reminder the day before both carry a one-tap cancel, so people who can't come cancel instead of not turning up, and the seat goes straight back on sale | No-shows per day on the board; cancellations made more than 2 h ahead |
 | **Average wait 55 to 30 min** | "Running late", set by the receptionist, shows on the patient's link so they come later instead of waiting. Check-in and call-in are one tap each, so wait is measured, not guessed | Average and p90 wait on the board: call-in time minus slot start (or arrival, if late) |
 | **Clinic cancellations 40/quarter to under 15** | Leave is entered once and closes the doctor's slots before patients book them. When leave lands on existing bookings, the receptionist sees who is affected, early | Cancellations where `cancelled_by = 'clinic'`, per clinic per quarter |
 | **App rating back to 4.2** | No install or login for the core jobs, fast pages, plain errors ("Someone just took 10:15. Pick another time.") | Store rating; failed bookings and link errors per day |
@@ -291,11 +291,11 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 |---|---|---|
 | **Atomic conditional `UPDATE` with a counter** | One statement, no app-level locking, easy to reason about, backed by a `CHECK` | The counter must stay in sync with appointment rows. It is only touched in the same transaction, and tests assert `booked_count` equals live appointments after every concurrency run |
 | **Postgres as the message queue** | 140k messages/day is small. One less system to run, and scheduling is transactional with the booking | Polling every 2 s. At 10x, dispatch moves to SQS or BullMQ ([design 8.1](docs/DESIGN.md#81-what-breaks-first-at-10x-10000-bookings-a-minute)) |
-| **Post-commit work is best effort** | Events and waitlist offers run after the response, tracked in memory and drained on graceful shutdown. Screens resync on reconnect and every 60 s | A crash right after a cancellation can lose that seat's waitlist offer, and a dropped event shows up to a minute late. A transactional outbox fixes both |
+| **Events published after commit, best effort** | Events run after the response, tracked in memory and drained on graceful shutdown. Screens resync on reconnect and every 60 s | A dropped event shows up on the board up to a minute late. A transactional outbox fixes this |
 | **SSE, not WebSockets** | Traffic is one way. SSE passes through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
 | **Opaque HMAC-derived link tokens, not JWTs** | Short enough for an SMS, no data inside, rebuildable without storing, and revocable server-side | One database lookup per link open. Trivial |
 | **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links, and tokens stay out of web server logs | Uglier URLs (`/#/a/...`) |
-| **Preact in production, React in development** | The patient bundle goes from 73 KB to 14 KB gzipped, which matters on a cheap phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the production build was tested in the browser |
+| **Preact in production, React in development** | The patient bundle goes from 73 KB to 13 KB gzipped, which matters on a cheap phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the production build was tested in the browser |
 | **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality; the design leans on size and tabular numbers instead |
 | **Raw SQL with `pg`, no ORM** | The concurrency logic is the point and should read as SQL | More boilerplate for simple reads |
 | **Patient identified by phone number** | Matches how clinics already work; phone bookings have nothing else | A shared family phone maps to one patient record. A real system would add dependants |
@@ -323,15 +323,9 @@ by an hourly job; an advisory lock means one instance does it. Editing hours nev
 with patients. Leave closes slots before anyone can book them and lists the patients already
 booked, which is the main lever on clinic cancellations.
 
-**Waitlist.** When a day is full, patients can join a waitlist. When a seat frees up, the first
-three people waiting get a message, and the first to tap gets the seat through the same booking
-path as everyone else. Offers are deliberately not holds: a hold needs a held state, a timer, and
-a seat that sits empty while someone ignores a message. Offering to three and letting the
-guarantee pick the winner fills the seat faster with no new concurrency logic.
-
 **Call-in and the day's numbers.** Check-in, then call-in, then done, each timestamped. The board
 shows the numbers behind the goals for the day: average and p90 wait, no-shows,
-cancellations by the clinic, seats refilled from the waitlist, and messaging cost per appointment.
+cancellations by the clinic, and messaging cost per appointment.
 
 **Mock phone inbox.** Messaging is mocked, so `#/inbox` shows what a number would have received,
 with working links. It is opt-in (`DEV_INBOX`), on in the local compose only.
@@ -344,7 +338,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-105 tests (`make check` on 27 Nov 2026): 44 unit, 61 integration against a real Postgres. Every
+95 tests (`make check` on 28 Nov 2026): 43 unit, 52 integration against a real Postgres. Every
 number in this README comes from one of these commands. The tests that matter most:
 
 | Test | What it proves |
@@ -358,7 +352,6 @@ number in this README comes from one of these commands. The tests that matter mo
 | 3 message workers in parallel | each due message sent exactly once |
 | Cancel while a message is mid-send | message dropped, not retried |
 | Staff of clinic A act on clinic B | `404` every time, nothing changes |
-| Freed seat, 3 waitlist offers tapped at once | exactly 1 books, the others see `taken` |
 | Faked `X-Forwarded-For` on sign-in | still rate limited |
 
 The load demo complements the tests: it runs over real HTTP through the full stack, with the
@@ -379,9 +372,6 @@ All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "messa
 | POST | `/bookings` | patient | `Idempotency-Key` header. `201`, or `200` on replay. `409 SLOT_FULL` / `SLOT_IN_PAST` / `SLOT_CLOSED` / `ALREADY_BOOKED` / `BOOKING_LIMIT` |
 | GET | `/links/:token` | patient | minimal view. `404 LINK_INVALID`, `410 LINK_EXPIRED` |
 | POST | `/links/:token/cancel` | patient | idempotent, frees the seat. `409 TOO_LATE` after start |
-| POST | `/waitlist` | patient | `{ doctorId, date, name, phone }`, returns your position |
-| GET | `/waitlist/offers/:token` | patient | `open`, `taken`, `expired` or `claimed` |
-| POST | `/waitlist/offers/:token/claim` | patient | books the offered seat through the normal path; retry-safe |
 | POST | `/auth/login` | staff | `{ email, password }`, returns a 12 h session token |
 | POST | `/auth/logout` | staff | revokes the session and closes its streams |
 | GET | `/auth/me` | staff | who am I, which clinic |
@@ -441,7 +431,6 @@ apps/
         auth/                  staff sessions, stream tickets
         audit/                 audit log writes
         schedule/              weekly hours to slots, leave, hourly generator
-        waitlist/              join, offer freed seats, claim
     test/
       unit/                    pure logic
       integration/             against a real Postgres
@@ -450,7 +439,7 @@ apps/
     src/
       api.ts                   fetch with timeouts, safe retries, typed errors
       router.ts                hash routing
-      pages/                   Book, Manage (patient link), Offer (waitlist), Reception and Inbox (lazy)
+      pages/                   Book, Manage (patient link), Reception and Inbox (lazy)
 docs/
   DESIGN.md                    system design (HLD) for the 18-month scale
 ```
@@ -511,10 +500,12 @@ Left out on purpose to keep the build small and correct:
   beyond receptionist.
 - **Holidays and one-off extra sessions.** Leave covers absences; there is no clinic-wide holiday
   calendar.
-- **Rescheduling, payments, multiple languages.** Leaving the waitlist early is also not built;
-  entries lapse with the day.
+- **Waitlist.** When a day is full the patient is told to try another day. A waitlist that offers a
+  freed seat to the first few people waiting, by message, through the same booking path (first tap
+  wins), is the natural next step. Left out to keep the build focused on the brief.
+- **Rescheduling as one action, payments, multiple languages.**
 - **Bot protection** (CAPTCHA, device checks). Rate limits slow a script down rather than stop it.
-- **Transactional outbox.** Post-commit events and waitlist offers are best effort (see trade-offs).
+- **Transactional outbox.** Post-commit events are best effort (see trade-offs).
 
 ## What I would do next
 
