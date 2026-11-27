@@ -124,7 +124,7 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 
 - A slot list is ~28 slots x ~120 B = **~3.5 KB**. At 850 reads/s that is ~3 MB/s (~24 Mbps).
   Trivial, and most of it can be served from cache.
-- Patient page assets: 13 KB JS + 3 KB CSS gzipped, served from a CDN, cached after first load.
+- Patient page assets: 14 KB JS + 4 KB CSS gzipped, served from a CDN, cached after first load.
 - Database connections: 3 API instances x 20 = 60. Fine for one primary; PgBouncer once instances
   autoscale.
 
@@ -185,7 +185,7 @@ and `"replayed": true`. The same key with a different slot or phone returns
 ```mermaid
 flowchart LR
   subgraph Clients
-    P[Patient phone<br/>13 KB JS, static]
+    P[Patient phone<br/>14 KB JS, static]
     R[Receptionist screen<br/>SSE]
   end
 
@@ -226,7 +226,7 @@ country; there is no need for multi-region active-active at this size.
 
 | Component | Role | Built here? |
 |---|---|---|
-| **Static web app on a CDN** | Patient pages and the board. 13 KB of JS for patients; the board is a separate chunk | Yes (GitHub Pages ready) |
+| **Static web app on a CDN** | Patient pages and the board. 14 KB of JS for patients; the board is a separate chunk | Yes (GitHub Pages ready) |
 | **API** (Node, Fastify) | Stateless. Any instance serves any request, including SSE. Autoscale on p95 latency and CPU | Yes |
 | **Postgres** | Source of truth for slots, appointments, links, the message schedule and the audit log. Holds the double-booking guarantee | Yes |
 | **PgBouncer** | Transaction pooling so autoscaled instances do not exhaust connections | No, needed at scale |
@@ -397,7 +397,7 @@ appointment is a query (shown on the board), not a guess.
 
 ### 6.3 The 2-second booking screen at peak
 
-- Static assets from a CDN: 13 KB of JS gzipped (Preact runtime in production), no web fonts.
+- Static assets from a CDN: 14 KB of JS gzipped (Preact runtime in production), no web fonts.
 - The slot list is one indexed query (`slots (doctor_id, starts_at)`) sent with
   `Cache-Control: max-age=5`; at scale it is served from Redis or the CDN edge. Staleness is safe
   because the booking re-checks capacity atomically.

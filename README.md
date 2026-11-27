@@ -88,7 +88,7 @@ updates again and the seat is free.
 | Works for patients booked over the phone | The receptionist books on the board; the patient gets the identical link and flow |
 | No extra work for staff; the screen is the source of truth | Patient bookings, confirmations and cancellations land on the board live. Staff do nothing to see them |
 | Never double-booked unless the doctor overbooks | One conditional `UPDATE` plus a `CHECK` constraint; per-slot `capacity` for overbooking. Proven by the load demo and concurrency tests |
-| Works on an ₹8,000 phone on patchy data | 13 KB of JS and 3 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
+| Works on an ₹8,000 phone on patchy data | 14 KB of JS and 4 KB of CSS gzipped, no web fonts. Timeouts and safe retries with idempotency keys. Staff screens are separate chunks patients never download |
 | Health data: links show the minimum | The link page shows clinic, doctor, time, status and actions. No name, phone or reason. Tests assert the exact keys and check the reason never appears in views or messages |
 | Messaging under ₹1 per appointment | Two utility messages, WhatsApp first: ₹0.38 normally, ₹0.78 worst case with SMS fallback, both with GST. Sourced prices in [design 6.2](docs/DESIGN.md#62-messaging-and-the-1-budget) |
 
@@ -97,7 +97,7 @@ updates again and the seat is free.
 ```mermaid
 flowchart LR
   subgraph Browser
-    P["Patient pages<br/>13 KB JS gzipped"]
+    P["Patient pages<br/>14 KB JS gzipped"]
     R["Receptionist board<br/>lazy-loaded chunk"]
   end
 
@@ -289,7 +289,7 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 | **SSE, not WebSockets** | Traffic is one way. SSE passes through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
 | **Opaque HMAC-derived link tokens, not JWTs** | Short enough for an SMS, no data inside, rebuildable without storing, and revocable server-side | One database lookup per link open. Trivial |
 | **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links, and tokens stay out of web server logs | Uglier URLs (`/#/a/...`) |
-| **Preact in production, React in development** | The patient bundle goes from 73 KB to 13 KB gzipped, which matters on a cheap phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the production build was tested in the browser |
+| **Preact in production, React in development** | The patient bundle goes from 73 KB to 14 KB gzipped, which matters on a cheap phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the production build was tested in the browser |
 | **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality; the design leans on size and tabular numbers instead |
 | **Raw SQL with `pg`, no ORM** | The concurrency logic is the point and should read as SQL | More boilerplate for simple reads |
 | **Patient identified by phone number** | Matches how clinics already work; phone bookings have nothing else | A shared family phone maps to one patient record. A real system would add dependants |
