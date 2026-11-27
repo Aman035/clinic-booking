@@ -310,6 +310,9 @@ messaging logs.
   sessions stored as hashes, every reception query scoped to the session's clinic, and an audit
   log written in the same transaction as each change. At scale: SSO for clinic chains, roles
   (receptionist, doctor, clinic admin), and audit log retention rules.
-- **Rate limiting** on booking and link endpoints per IP and per phone number.
+- **Rate limiting** (built): generous per-IP limits backed by Redis so they hold across instances
+  (generous because of carrier-grade NAT on Indian mobile networks), plus a hard cap of 3 upcoming
+  online bookings per phone number. Next: OTP on the phone number for online booking, which also
+  proves the patient owns the number the link goes to.
 - Encryption at rest and in transit, backups with point-in-time recovery, and retention rules in
   line with the DPDP Act.

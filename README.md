@@ -307,6 +307,7 @@ GST. A message that is mid-send when the appointment is cancelled is dropped, no
 | **Clinic comes from the session, never the URL** | Staff routes have no clinic id in the path. Every query filters on the session's clinic, and another clinic's appointment answers 404, same as a missing one | Staff who cover two clinics would need two accounts (or a clinic switcher later) |
 | **SSE tickets instead of the session token in the URL** | `EventSource` cannot send headers. A one-minute HMAC ticket bound to the clinic keeps the long-lived token out of URLs and logs | The client reconnects itself (fresh ticket, backoff) instead of relying on the browser's built-in retry |
 | **Opaque session tokens in localStorage, not cookies** | The web app and API are on different origins (GitHub Pages vs API host); bearer tokens avoid third-party cookie and CSRF issues | An XSS bug could read the token. The app renders no HTML from data, and sessions expire in 12 h |
+| **Generous per-IP limits, strict per-patient limit** | Indian mobile carriers put many users behind one IP (carrier-grade NAT), so tight per-IP limits would block real patients at 9 a.m. Per IP: 300 bookings, 120 link calls, 20 sign-ins a minute. Per phone number: at most 3 upcoming online bookings, counted under the patient's row lock so racing requests cannot slip past | A distributed bot with many numbers gets through. That is a CAPTCHA/OTP problem, listed as out of scope |
 | **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links. Also keeps tokens out of web server logs | Uglier URLs (`/#/a/...`) |
 | **Preact in production, React in development** | Patient bundle goes from 73 KB to 12 KB gzipped. Matters on an ₹8,000 phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the build has been tested in the browser |
 | **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality. The design leans on size and tabular numbers instead |
@@ -427,7 +428,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-69 tests (`make check` on 27 Nov 2026): 32 unit, 37 integration against real Postgres. The ones
+72 tests (`make check` on 27 Nov 2026): 32 unit, 40 integration against real Postgres. The ones
 that matter most:
 
 | Test | What it proves |
@@ -445,6 +446,8 @@ that matter most:
 | Reused idempotency key, different phone | rejected with `422` |
 | Staff of clinic A act on clinic B (cancel, book, delay, capacity) | `404` every time, nothing changes |
 | Reception routes without a session, or after logout | `401` |
+| 6 concurrent online bookings by one phone | exactly 3 succeed, 3 get `BOOKING_LIMIT` |
+| 22 sign-in attempts from one address | the 21st onwards get `429` |
 | Audit log after a phone booking, patient confirm and clinic cancel | three entries, right actor and staff name |
 
 The load demo is different from the tests: it goes over real HTTP, through the full stack, with
@@ -462,6 +465,7 @@ API (`apps/api/.env.example`):
 | `PUBLIC_WEB_URL` | Base URL of the web app, used to build patient links |
 | `LINK_SECRET` | Long random string. Required in production. Rotating it voids all links |
 | `SEED_ON_START` | `true` to create demo clinics and staff, and top up 7 days of slots on boot |
+| `RATE_LIMIT`, `RATE_LIMIT_BOOKINGS_PER_MIN` | per-IP limits on public endpoints (on, 300 bookings/min by default; compose raises it for the load demo) |
 | `SEED_STAFF_PASSWORD` | password for the seeded receptionist accounts (default `clinic-demo-123`) |
 | `MESSAGE_WORKER` | `false` to run an API instance without the message worker |
 | `DB_POOL_MAX`, `PORT`, `LOG_LEVEL` | the usual |
@@ -492,7 +496,8 @@ Left out on purpose to keep the build small and correct:
 - **Doctor schedule management.** Slots come from the seed. A real system generates them from
   each doctor's weekly schedule and leave.
 - **Rescheduling, waitlists, payments, multiple languages.**
-- **Rate limiting and bot protection** on public endpoints (see INFRA section 10).
+- **Bot protection** (CAPTCHA or device checks) on public booking. Rate limits are in, but they
+  slow a script down rather than stop it.
 - **Transactional outbox** for events; the periodic resync covers it at this size.
 
 ## What I would do next
