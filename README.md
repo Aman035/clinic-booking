@@ -1,0 +1,488 @@
+# Clinic booking
+
+Appointment booking for a network of clinics. Patients book online or over the phone, confirm
+or cancel from a link without an app or a login, and the receptionist's screen updates live as
+it happens.
+
+It is built around one guarantee: **a slot is never double-booked unless the doctor chose to
+overbook it**. Postgres enforces this, not application code, and a load demo shows it holding
+under 200 simultaneous attempts.
+
+```
+$ make up && make demo
+
+Slot:   Dr. Kavya Nair, Koramangala Health Centre, 28 Nov 2026, 9:15 am (capacity 1)
+Setup:  booked by one patient, then cancelled. Slot is free again.
+
+Firing 200 concurrent booking requests for that slot...
+
+  1 succeeded, 199 rejected (SLOT_FULL)
+
+  Server view: booked_count=1/1, live appointments on slot=1
+  Latency (ms): p50=130 p95=175 max=178, wall=189
+
+PASS: exactly one booking won the slot.
+```
+
+<sub>Real output from the Docker Compose stack on an Apple M2, 16 GB. Latency is for the whole burst
+of 200, including queueing on one row lock. Your numbers will differ; the 1/199 split will not.</sub>
+
+| Patient: book | Patient: the link from WhatsApp/SMS | Receptionist: live board |
+|---|---|---|
+| ![Booking](docs/images/patient-booking.jpg) | ![Patient link](docs/images/patient-link.jpg) | ![Reception board](docs/images/reception-board.jpg) |
+
+---
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [What it does](#what-it-does)
+3. [Architecture](#architecture)
+4. [How the key flows work](#how-the-key-flows-work)
+5. [Design decisions and trade-offs](#design-decisions-and-trade-offs)
+6. [Product directives, and how each is met](#product-directives-and-how-each-is-met)
+7. [Goals: what moves each one, and what to watch](#goals-what-moves-each-one-and-what-to-watch)
+8. [API](#api)
+9. [Project layout](#project-layout)
+10. [Testing](#testing)
+11. [Configuration and deployment](#configuration-and-deployment)
+12. [Out of scope](#out-of-scope)
+13. [What I would do next](#what-i-would-do-next)
+14. [Time](#time)
+
+The infrastructure design for the 18-month target (1,500 clinics, 1,000 bookings/min) is in
+**[docs/INFRA.md](docs/INFRA.md)**.
+
+---
+
+## Quick start
+
+You need Docker and Node 20+.
+
+```bash
+make up      # Postgres, Redis, API and web app in Docker, seeded with demo clinics
+make demo    # 200 concurrent bookings on one freed slot
+make check   # install, typecheck, run all tests, build
+make down
+```
+
+| | URL |
+|---|---|
+| Patient booking | http://localhost:8080 |
+| Receptionist board | http://localhost:8080/#/reception |
+| API health | http://localhost:3000/healthz |
+
+To see the live updates: open the receptionist board for *Sunrise Family Clinic*, pick tomorrow,
+then book or cancel from the patient app in another window. The board changes within a second.
+
+For hot reload during development: `make dev` (API on :3000, web on :5173).
+
+## What it does
+
+**Patients** (no account, no app)
+- Pick clinic, doctor, day and time on one screen, enter name and mobile, book.
+- Get a WhatsApp message (SMS fallback) with a link. The link opens a page showing the clinic,
+  doctor, time and two buttons: confirm or cancel. Nothing else, and never the reason for the visit.
+- See "Dr. Rao is running about 20 minutes late" on that page when the receptionist sets it.
+- Get one reminder: 24 hours before, or 2 hours before for same-day bookings.
+
+**Receptionists**
+- One board per clinic per day: doctors as columns, time slots as rows, every appointment with its
+  status, source (online or phone) and visit reason.
+- Book patients who phone in. The patient gets the same link by message as an online booking.
+- Check in, mark done, mark no-show, cancel. Set a doctor's delay.
+- Everything patients do (book, confirm, cancel) appears on the board live.
+
+**Doctors** set overbooking per slot (`capacity`). The seed has Dr. Arjun Shetty taking two
+patients per morning slot.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    P["Patient pages<br/>12 KB JS gzipped"]
+    R["Receptionist board<br/>lazy-loaded chunk"]
+  end
+
+  subgraph API["API: Node + Fastify (stateless, run N copies)"]
+    direction TB
+    CAT[catalog<br/>clinics, doctors, slots]
+    BK[booking<br/>atomic seat claim]
+    LNK[links<br/>confirm / cancel by token]
+    REC[reception<br/>board, actions, SSE hub]
+    MSG[messaging worker<br/>SKIP LOCKED queue]
+  end
+
+  PG[("Postgres<br/>source of truth")]
+  RD[("Redis<br/>pub/sub")]
+  PROV["WhatsApp / SMS<br/>mocked"]
+
+  P -->|REST| CAT & BK & LNK
+  R -->|REST| REC
+  R -.->|SSE| REC
+  CAT & BK & LNK & REC --> PG
+  BK & LNK & REC -->|publish after commit| RD
+  RD -->|subscribe| REC
+  MSG --> PG
+  MSG --> PROV
+```
+
+- **Postgres** holds everything that matters: slots, appointments, patient links, and the message
+  schedule. The double-booking rule is enforced here.
+- **Redis** is only for fan-out. A booking handled by one API instance is published to
+  `clinic:<id>`; every instance forwards it to the receptionist screens connected to it. If Redis is
+  down, screens fall back to their periodic refresh. No data is lost.
+- **The API is stateless.** Any instance can serve any request, including SSE streams. Run as many
+  as you like behind a load balancer.
+- **Messaging** is a table in Postgres, claimed by workers with `FOR UPDATE SKIP LOCKED`.
+  Scheduling a message is part of the booking transaction, so a booking can never exist without its
+  confirmation message being scheduled.
+
+At the 18-month scale this becomes: CDN for the web app, 3+ API instances, PgBouncer, a read
+replica, Redis, and a proper queue for dispatch. That is all in [docs/INFRA.md](docs/INFRA.md),
+with the peak math, sizing, and what breaks first at 10x.
+
+### Data model
+
+```mermaid
+erDiagram
+  clinics ||--o{ doctors : employs
+  doctors ||--o{ slots : has
+  slots ||--o{ appointments : "up to capacity"
+  patients ||--o{ appointments : books
+  appointments ||--|| appointment_links : "one link"
+  appointments ||--o{ messages : "at most 2"
+```
+
+The schema is in [`001_init.sql`](apps/api/src/db/migrations/001_init.sql). The parts that carry
+weight:
+
+| Table | Constraint | Why |
+|---|---|---|
+| `slots` | `CHECK (booked_count <= capacity)` | Overbooking is impossible even if code is wrong |
+| `appointments` | `UNIQUE (idempotency_key)` | A retried request cannot create a second booking |
+| `appointments` | partial unique `(slot_id, patient_id) WHERE status <> 'cancelled'` | Same patient cannot take two seats in one overbooked slot |
+| `appointment_links` | `token_hash` stores SHA-256 only | A database leak does not leak working links |
+| `messages` | `UNIQUE (appointment_id, kind)` | One confirmation and one reminder, never more |
+
+## How the key flows work
+
+### Booking a slot
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Patient (or receptionist)
+  participant API
+  participant PG as Postgres
+  participant RD as Redis
+  participant S as Reception screens
+
+  C->>API: POST /bookings + Idempotency-Key
+  API->>PG: key seen before? return that booking
+  API->>PG: BEGIN
+  API->>PG: upsert patient by phone
+  API->>PG: UPDATE slots SET booked_count = booked_count + 1<br/>WHERE id = $1 AND booked_count < capacity AND starts_at > now()
+  alt 0 rows updated
+    API->>PG: ROLLBACK
+    API-->>C: 409 SLOT_FULL
+  else 1 row updated
+    API->>PG: INSERT appointment, link, messages
+    API->>PG: COMMIT
+    API->>RD: PUBLISH clinic:id
+    RD-->>S: SSE event, board updates
+    API-->>C: 201 + manage link
+  end
+```
+
+The whole guarantee is step 5. Postgres row-locks the slot for the `UPDATE`. Concurrent bookings
+for the same slot queue on that lock, and each one re-evaluates `booked_count < capacity` against
+the committed row once it gets it. Once the seat is gone, every later request updates zero rows.
+
+The patient upsert happens *before* the lock so the lock is held only for a few small inserts.
+Publishing happens *after* commit, so screens never see a booking that later rolls back.
+
+Why this approach over the alternatives (check-then-insert, `SELECT FOR UPDATE`, seat rows,
+Redis locks, `SERIALIZABLE`) is laid out in [INFRA.md, section 3](docs/INFRA.md#3-never-double-book).
+
+### Retries on bad networks
+
+The client creates an `Idempotency-Key` when the patient picks a slot and reuses it for every
+retry of that booking. On the server:
+
+- Key seen before for the same slot: return the original booking and the same link (`200`,
+  `replayed: true`).
+- Key seen before for a different slot: `422 IDEMPOTENCY_KEY_REUSED`.
+- Two requests with the same key racing each other: one wins; the loser hits the unique constraint
+  (or finds the seat gone), looks the key up, and returns the winner's booking. There is a test that
+  fires 20 identical requests at once and checks that exactly one appointment exists.
+
+Confirm and cancel are idempotent by design: confirming twice is fine, and cancelling twice gives
+back one seat, not two.
+
+### Confirm or cancel without logging in
+
+```mermaid
+sequenceDiagram
+  participant P as Patient
+  participant W as Web app (static)
+  participant API
+  participant PG as Postgres
+
+  Note over P: WhatsApp: "...Confirm or cancel:<br/>https://.../#/a/k3J9xQ2mP8vL1nR5tY7wZa"
+  P->>W: open link
+  W->>API: GET /links/k3J9xQ2mP8vL1nR5tY7wZa
+  API->>PG: look up sha256(token), check expiry
+  API-->>W: clinic, doctor, time, status, canConfirm, canCancel
+  P->>W: tap "Cancel appointment", then "Yes, cancel it"
+  W->>API: POST /links/:token/cancel
+  API->>PG: status = cancelled, booked_count - 1,<br/>skip pending reminders (one transaction)
+  API-->>W: updated view
+```
+
+- The token is 22 URL-safe characters (~128 bits): `HMAC-SHA256(secret, link_id)`, truncated.
+  It holds no appointment id, name or phone.
+- Only `sha256(token)` is stored. Because the token is derived from the link id and a server
+  secret, the server can rebuild it when it needs to (for a reminder message, or an idempotent
+  replay) without ever storing it.
+- Links expire a day after the appointment. Patients cannot cancel once it has started.
+- The token sits after `#`, so browsers never send it to the static web host. The API scrubs it from
+  request logs and sends `Cache-Control: no-store`.
+
+### Phone bookings
+
+The receptionist books from the board (`POST /reception/bookings`). It is the same booking
+function, with `source = 'phone'` and an optional visit reason that only staff can see. The patient
+gets the same WhatsApp/SMS link as someone who booked online, so from then on both kinds of
+patients are handled identically. Messaging is mocked here, so the board shows the link that would
+have been sent.
+
+### Live receptionist screen
+
+The board loads the whole day in one request, then opens an SSE stream and applies events on top.
+On every reconnect it reloads the day, and it also refreshes every 60 seconds. A missed event costs
+at most a minute of staleness and never leaves wrong data on screen.
+
+### Reminders
+
+```mermaid
+flowchart LR
+  B[Booking transaction] -->|schedules| M[(messages table)]
+  M -->|"due, claimed with<br/>FOR UPDATE SKIP LOCKED"| W[Worker on every API instance]
+  W -->|WhatsApp utility template| OK[sent, cost recorded]
+  W -->|failed| SMS[retry as SMS<br/>with backoff, max 3]
+  X[Cancellation] -->|marks pending as skipped| M
+```
+
+At most two messages per appointment. With current Indian prices that is ₹0.38 in the normal case
+and ₹0.78 in the worst case with SMS fallback, both with GST. The sourced prices are in
+[INFRA.md, section 6](docs/INFRA.md#6-messaging-and-the-1-budget).
+
+## Design decisions and trade-offs
+
+| Decision | Why | Cost / what I gave up |
+|---|---|---|
+| **Atomic conditional `UPDATE` with a counter** | One statement, no app-level locking, easy to reason about, backed by a `CHECK` | Counter must stay in sync with appointment rows. It is only touched in the same transaction, and tests assert `booked_count == live appointments` after every concurrency run |
+| **Postgres as the message queue** | 140k messages/day is small. One less system to run, and scheduling is transactional with the booking | Polling every 2 s. At 10x, move dispatch to SQS/BullMQ (INFRA section 8) |
+| **Events published after commit, best effort** | Simple, and screens resync on reconnect and every 60 s | A dropped event shows up up to a minute late. A transactional outbox fixes this when it matters |
+| **SSE, not WebSockets** | Traffic is one way. SSE works through every proxy and reconnects by itself | No client-to-server channel. Not needed: actions are plain REST calls |
+| **Opaque HMAC-derived tokens, not JWTs** | Short enough for an SMS, revocable (row in DB), no data inside, rebuildable without storing | One DB lookup per link open. Trivial |
+| **Hash routing on the web app** | Static hosting (GitHub Pages) cannot rewrite deep links. Also keeps tokens out of web server logs | Uglier URLs (`/#/a/...`) |
+| **Preact in production, React in development** | Patient bundle goes from 73 KB to 12 KB gzipped. Matters on an ₹8,000 phone on 3G | Two runtimes to keep compatible. The app uses only basic hooks, and the build has been tested in the browser |
+| **No web fonts** | Saves a round trip and 20 to 100 KB on slow networks | Less typographic personality. The design leans on size and tabular numbers instead |
+| **Raw SQL with `pg`, no ORM** | The concurrency logic is the point of the exercise and should be readable as SQL | More boilerplate for simple reads |
+| **Patient identified by phone number** | Matches how clinics already work, and phone bookings have nothing else | Shared family phones map to one patient record. Name is kept per record; a real system would add dependants |
+
+## Product directives, and how each is met
+
+| Directive | How |
+|---|---|
+| Confirm or cancel without the app or a login | Link in WhatsApp/SMS opens a small web page. The token in the link is the credential |
+| Works for patients booked over the phone | Receptionist books on the board; the patient gets the identical link and flow |
+| No extra work for staff; the screen is the source of truth | Patient actions land on the board live. Staff do nothing to see confirmations or cancellations |
+| Never double-booked unless the doctor overbooks | Conditional `UPDATE` plus `CHECK` constraint; per-slot `capacity` for overbooking; proven by the load demo and tests |
+| Works on an ₹8,000 phone on patchy data | 12 KB JS, 2 KB CSS, no fonts, system UI. Timeouts and safe retries with idempotency keys. Receptionist code is a separate chunk patients never download |
+| Health data: links show the minimum | Link page shows clinic, doctor, time, status, actions. No name, phone, or reason. Tested: the view's keys are asserted exactly, and the reason is checked absent from views and messages |
+| Messaging under ₹1 per appointment | Max two utility messages, WhatsApp first; ₹0.38 normal, ₹0.78 worst case. Cost stored per message so it can be measured |
+
+## Goals: what moves each one, and what to watch
+
+| Goal | What in this build moves it | Metric to watch |
+|---|---|---|
+| **No-shows 22% to 12%** | Confirmation link plus a timed reminder. Cancelling is one tap, so people cancel instead of not turning up. Unconfirmed appointments stand out on the board so staff can call them | No-show rate per clinic per week; share of appointments confirmed; cancellations made more than 2h ahead |
+| **Average wait 55 to 30 min** | "Running late" set by the receptionist shows on the patient's link, so patients arrive later instead of waiting. Check-in timestamps make waits measurable for the first time | `checked_in_at` to consultation start (needs a "called in" event, see next steps); slot start vs check-in |
+| **Clinic cancellations 40/quarter to under 15** | Honestly, mostly not yet. This build makes it measurable (every cancellation records `cancelled_by`). The lever is doctor leave planning, so slots that will be cancelled are never opened, which is a next step | Count where `cancelled_by = 'clinic'`, per clinic per quarter |
+| **App rating back to 4.2** | No install or login for the core jobs; fast pages; clear errors ("Someone just took 10:15. Pick another time.") | Store rating, and failed bookings or link errors per day |
+| **Booking screen under 2 s at peak** | Tiny static bundle on a CDN; one indexed query per slot list with a 5 s cache header; booking path never waits on messaging or fan-out | p95 of slot-list and booking latency during 9 to 11 a.m.; real-user page load timing |
+
+## API
+
+All responses are JSON. Errors look like `{"error": {"code": "SLOT_FULL", "message": "..."}}`.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/clinics` | patient | |
+| GET | `/clinics/:clinicId/doctors` | patient | |
+| GET | `/doctors/:doctorId/slots?date=YYYY-MM-DD` | patient | free slots only, `Cache-Control: max-age=5` |
+| POST | `/bookings` | patient | `Idempotency-Key` header. `201`, or `200` on replay. `409 SLOT_FULL` / `SLOT_IN_PAST` / `ALREADY_BOOKED` |
+| GET | `/links/:token` | patient | minimal view. `404 LINK_INVALID`, `410 LINK_EXPIRED` |
+| POST | `/links/:token/confirm` | patient | idempotent |
+| POST | `/links/:token/cancel` | patient | idempotent, frees the seat. `409 TOO_LATE` after start |
+| GET | `/reception/clinics/:clinicId/board?date=` | staff | doctors, slots, appointments for the day |
+| GET | `/reception/clinics/:clinicId/stream` | staff | SSE: `appointment.upserted`, `slot.updated`, `doctor.updated` |
+| POST | `/reception/bookings` | staff | phone booking, optional `reason` |
+| POST | `/reception/appointments/:id/:action` | staff | `confirm`, `cancel`, `check_in`, `complete`, `no_show` |
+| PUT | `/reception/doctors/:id/running-late` | staff | `{ "minutes": 20 }`, applies to today only |
+| GET | `/healthz` | ops | checks the database |
+
+Appointment states:
+
+```mermaid
+stateDiagram-v2
+  [*] --> booked
+  booked --> confirmed: patient or clinic
+  booked --> cancelled: patient or clinic
+  confirmed --> cancelled: patient or clinic
+  booked --> checked_in: clinic
+  confirmed --> checked_in: clinic
+  checked_in --> completed: clinic
+  booked --> no_show: clinic
+  confirmed --> no_show: clinic
+  cancelled --> [*]
+  completed --> [*]
+  no_show --> [*]
+```
+
+## Project layout
+
+```
+apps/
+  api/                         Node + Fastify + Postgres
+    src/
+      config.ts                env parsing (zod), fails fast on bad config
+      server.ts                app factory: plugins, error mapping, routes
+      main.ts                  entrypoint: migrate, seed, workers, graceful shutdown
+      db/
+        migrations/*.sql       forward-only SQL migrations
+        migrate.ts             tiny migrator with an advisory lock
+        seed.ts                demo clinics and 7 days of slots (idempotent)
+      lib/                     errors, tokens, phone numbers, time zones, event bus
+      modules/
+        booking/               the seat claim and idempotency
+        appointments/          state machine, shared queries, event publishing
+        links/                 patient view and actions by token
+        catalog/               clinics, doctors, free slots
+        reception/             board, phone booking, actions, SSE hub
+        messaging/             schedule plan, templates, provider, worker
+    test/
+      unit/                    pure logic
+      integration/             against a real Postgres
+    scripts/load-demo.ts       the 200-concurrent demo
+  web/                         React + Vite (Preact in production)
+    src/
+      api.ts                   fetch with timeouts, safe retries, typed errors
+      router.ts                hash routing
+      pages/                   Book, Manage (patient link), Reception (lazy)
+      components/TokenSlip.tsx
+docs/
+  INFRA.md                     infrastructure design for the 18-month scale
+```
+
+Each API module is an encapsulated Fastify plugin. Services take their dependencies (`db`, `bus`,
+`config`, `log`) as an argument, so tests call them directly without HTTP.
+
+## Testing
+
+```bash
+make check     # npm ci, typecheck both apps, all tests, production builds
+make test      # tests only (starts Postgres in Docker if needed)
+make demo      # load demo against a running API (API_URL=... to point elsewhere)
+```
+
+53 tests (`make check` on 27 Nov 2026): 26 unit, 27 integration against real Postgres. The ones
+that matter most:
+
+| Test | What it proves |
+|---|---|
+| 200 concurrent bookings, capacity 1 | exactly 1 succeeds, 199 get `SLOT_FULL`, `booked_count` = live appointments = 1 |
+| 50 concurrent, capacity 3 | exactly 3 succeed (doctor-chosen overbooking) |
+| 100 concurrent on a seat freed by cancellation | exactly 1 succeeds |
+| 20 identical requests at once, same idempotency key | one appointment, all 20 get it back |
+| Cancel twice | seat returned once, reminders skipped |
+| Patient link view | keys asserted exactly; name, phone and reason absent |
+| Message worker, 3 workers in parallel | each due message sent exactly once |
+| WhatsApp failure | retried as SMS with backoff |
+
+The load demo is different from the tests: it goes over real HTTP, through the full stack, with
+the "freed slot" scenario from the brief (book, cancel, then 200 go for it).
+
+## Configuration and deployment
+
+API (`apps/api/.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres. `?sslmode=require` turns on TLS for managed providers |
+| `REDIS_URL` | Optional. Without it events stay in-process (fine for one instance) |
+| `CORS_ORIGINS` | Comma separated, e.g. `https://<user>.github.io` |
+| `PUBLIC_WEB_URL` | Base URL of the web app, used to build patient links |
+| `LINK_SECRET` | Long random string. Required in production. Rotating it voids all links |
+| `SEED_ON_START` | `true` to create demo clinics and top up 7 days of slots on boot |
+| `MESSAGE_WORKER` | `false` to run an API instance without the message worker |
+| `DB_POOL_MAX`, `PORT`, `LOG_LEVEL` | the usual |
+
+Web (`apps/web/.env.example`), read at build time:
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | Where the API lives |
+| `VITE_BASE` | Path the app is served from: `/` locally, `/<repo>/` on GitHub Pages |
+
+Hosting plan: the web app is static and goes on GitHub Pages (hash routing means patient links
+work without server rewrites). The API runs as one container on any host that runs Docker, with
+managed Postgres and Redis.
+
+## Out of scope
+
+Left out on purpose to keep the build small and correct:
+
+- **Staff authentication and authorisation.** The reception routes are open. In production they
+  sit behind per-clinic staff login, scoped to that clinic, with an audit log.
+- **Real WhatsApp/SMS delivery.** The provider is a mock behind an interface; templates, cost
+  tracking, retries and fallback are real.
+- **Doctor schedule management.** Slots come from the seed. A real system generates them from
+  each doctor's weekly schedule and leave.
+- **Rescheduling, waitlists, payments, multiple languages.**
+- **Rate limiting and bot protection** on public endpoints (see INFRA section 10).
+- **Transactional outbox** for events; the periodic resync covers it at this size.
+
+## What I would do next
+
+1. Staff login and clinic scoping, with an audit log of every status change.
+2. Waitlist: when a slot is freed, offer it to the next person by message. This turns cancellations
+   directly into filled slots.
+3. A "called in" event on the board, so wait time (check-in to consultation) is measured, not
+   guessed.
+4. Doctor schedules and leave planning, so slots that would later be cancelled by the clinic are
+   never opened.
+5. Hindi and regional-language templates and UI.
+6. Outbox plus per-clinic Redis subscriptions (INFRA section 8).
+7. Offline-tolerant patient page: cache the last view so the slip opens with no signal.
+
+## Time
+
+All times IST.
+
+| | |
+|---|---|
+| Started | Fri 27 Nov 2026, 20:16 |
+| Backend, tests, load demo | |
+| Web app | |
+| Infra doc, README | |
+| Finished | |
+| Total | |
+
+AI tools: this was built with Claude Code as a pair programmer. I set the approach and
+constraints, reviewed the code and decisions, and ran everything locally. Every number in this
+README comes from a command that was actually run, and says how to reproduce it.
