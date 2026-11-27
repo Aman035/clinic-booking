@@ -41,10 +41,18 @@ function percentile(sorted: number[], p: number): number {
 }
 
 async function signIn(): Promise<string> {
-  const res = await api<{ token: string; staff: { clinicId: string } }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email: STAFF_EMAIL, password: STAFF_PASSWORD }),
-  });
+  const attempt = () =>
+    api<{ token: string; staff: { clinicId: string } }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: STAFF_EMAIL, password: STAFF_PASSWORD }),
+    });
+  let res = await attempt();
+  // Sign-in is rate limited; if a lot of demos ran in the last minute, wait it out once.
+  if (res.status === 429) {
+    console.log('Sign-in is rate limited right now, waiting a minute...');
+    await new Promise((r) => setTimeout(r, 61_000));
+    res = await attempt();
+  }
   if (res.status !== 200) throw new Error(`could not sign in as ${STAFF_EMAIL} (${res.status}). Set DEMO_STAFF_EMAIL / DEMO_STAFF_PASSWORD.`);
   authHeader = { authorization: `Bearer ${res.body.token}` };
   return res.body.staff.clinicId;
