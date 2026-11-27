@@ -3,6 +3,7 @@ import { loadConfig } from '../src/config.js';
 import { createPool, type Db } from '../src/db/pool.js';
 import type { Deps } from '../src/deps.js';
 import { MemoryEventBus, type ClinicEvent } from '../src/lib/events.js';
+import { hashPassword } from '../src/lib/passwords.js';
 
 export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? 'postgres://clinic:clinic@localhost:5432/clinic_test';
@@ -26,7 +27,7 @@ export function createTestContext(poolSize = 20): TestContext {
 
 export async function resetDb(db: Db): Promise<void> {
   await db.query(
-    `TRUNCATE messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
+    `TRUNCATE audit_log, staff_sessions, staff, messages, appointment_links, appointments, patients, slots, doctors, clinics RESTART IDENTITY CASCADE`,
   );
 }
 
@@ -66,4 +67,17 @@ export async function slotState(db: Db, slotId: string): Promise<{ booked: numbe
     [slotId],
   );
   return rows[0];
+}
+
+export const STAFF_PASSWORD = 'correct horse battery';
+
+/** Creates a receptionist for a clinic. */
+export async function makeStaff(db: Db, clinicId: string): Promise<{ staffId: string; clinicId: string; email: string }> {
+  n++;
+  const email = `staff${n}-${Date.now()}@test.example`;
+  const { rows } = await db.query<{ id: string }>(
+    `INSERT INTO staff (clinic_id, name, email, password_hash) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [clinicId, `Staff ${n}`, email, await hashPassword(STAFF_PASSWORD)],
+  );
+  return { staffId: rows[0]!.id, clinicId, email };
 }

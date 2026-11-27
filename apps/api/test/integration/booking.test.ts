@@ -55,7 +55,7 @@ describe('booking concurrency', () => {
   it('lets exactly one of many concurrent attempts take a seat freed by a cancellation', async () => {
     const { slotId } = await makeSlot(ctx.db, { capacity: 1 });
     const first = await bookSlot(ctx.deps, input(slotId, 1000));
-    await transition(ctx.deps, first.appointment.id, 'cancel', 'patient');
+    await transition(ctx.deps, first.appointment.id, 'cancel', { actor: 'patient' });
     expect(await slotState(ctx.db, slotId)).toEqual({ booked: 0, live: 0 });
 
     const outcomes = await Promise.all(
@@ -127,8 +127,8 @@ describe('cancellation', () => {
     const { slotId } = await makeSlot(ctx.db);
     const { appointment } = await bookSlot(ctx.deps, input(slotId, 1));
 
-    const first = await transition(ctx.deps, appointment.id, 'cancel', 'patient');
-    const second = await transition(ctx.deps, appointment.id, 'cancel', 'patient');
+    const first = await transition(ctx.deps, appointment.id, 'cancel', { actor: 'patient' });
+    const second = await transition(ctx.deps, appointment.id, 'cancel', { actor: 'patient' });
 
     expect(first.changed).toBe(true);
     expect(second.changed).toBe(false);
@@ -138,7 +138,7 @@ describe('cancellation', () => {
   it('stops pending reminders for a cancelled appointment', async () => {
     const { slotId } = await makeSlot(ctx.db);
     const { appointment } = await bookSlot(ctx.deps, input(slotId, 1));
-    await transition(ctx.deps, appointment.id, 'cancel', 'patient');
+    await transition(ctx.deps, appointment.id, 'cancel', { actor: 'patient' });
 
     const { rows } = await ctx.db.query(
       `SELECT kind, status FROM messages WHERE appointment_id = $1 ORDER BY kind`,
@@ -155,13 +155,13 @@ describe('cancellation', () => {
     const { appointment } = await bookSlot(ctx.deps, input(slotId, 1));
     await ctx.db.query(`UPDATE slots SET starts_at = now() - interval '1 minute' WHERE id = $1`, [slotId]);
 
-    expect(await codeOf(transition(ctx.deps, appointment.id, 'cancel', 'patient'))).toBe('TOO_LATE');
+    expect(await codeOf(transition(ctx.deps, appointment.id, 'cancel', { actor: 'patient' }))).toBe('TOO_LATE');
   });
 
   it('keeps clinic-only actions away from patients', async () => {
     const { slotId } = await makeSlot(ctx.db);
     const { appointment } = await bookSlot(ctx.deps, input(slotId, 1));
-    expect(await codeOf(transition(ctx.deps, appointment.id, 'check_in', 'patient'))).toBe('INVALID_TRANSITION');
+    expect(await codeOf(transition(ctx.deps, appointment.id, 'check_in', { actor: 'patient' }))).toBe('INVALID_TRANSITION');
   });
 });
 

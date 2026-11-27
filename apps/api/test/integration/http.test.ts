@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server.js';
-import { createTestContext, makeSlot, resetDb } from '../helpers.js';
+import { createTestContext, makeSlot, makeStaff, resetDb, STAFF_PASSWORD } from '../helpers.js';
 
 const ctx = createTestContext(5);
 let app: FastifyInstance;
@@ -14,6 +14,13 @@ afterAll(async () => {
   await ctx.close();
 });
 beforeEach(() => resetDb(ctx.db));
+
+/** Creates a receptionist for the clinic and returns auth headers for their session. */
+async function signIn(clinicId: string): Promise<{ authorization: string }> {
+  const staff = await makeStaff(ctx.db, clinicId);
+  const res = await app.inject({ method: 'POST', url: '/auth/login', payload: { email: staff.email, password: STAFF_PASSWORD } });
+  return { authorization: `Bearer ${res.json().token}` };
+}
 
 describe('HTTP API', () => {
   it('books a slot and returns a manage link on the web app', async () => {
@@ -58,15 +65,16 @@ describe('HTTP API', () => {
   });
 
   it('lets the clinic raise a slot capacity but not below seats taken', async () => {
-    const { slotId } = await makeSlot(ctx.db, { capacity: 1 });
+    const { slotId, clinicId } = await makeSlot(ctx.db, { capacity: 1 });
+    const headers = await signIn(clinicId);
     await app.inject({ method: 'POST', url: '/bookings', payload: { slotId, name: 'A', phone: '9812345678' } });
 
-    const up = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, payload: { capacity: 2 } });
+    const up = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, headers, payload: { capacity: 2 } });
     expect(up.json()).toMatchObject({ capacity: 2, bookedCount: 1 });
     const second = await app.inject({ method: 'POST', url: '/bookings', payload: { slotId, name: 'B', phone: '9812345679' } });
     expect(second.statusCode).toBe(201);
 
-    const down = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, payload: { capacity: 1 } });
+    const down = await app.inject({ method: 'PUT', url: `/reception/slots/${slotId}/capacity`, headers, payload: { capacity: 1 } });
     expect(down.statusCode).toBe(409);
   });
 
@@ -90,15 +98,17 @@ describe('HTTP API', () => {
 
   it('serves the receptionist board, including phone bookings with their reason', async () => {
     const { slotId, clinicId } = await makeSlot(ctx.db, { startsInMinutes: 120 });
+    const headers = await signIn(clinicId);
     await app.inject({
       method: 'POST',
       url: '/reception/bookings',
+      headers,
       payload: { slotId, name: 'Ravi', phone: '9812345670', reason: 'follow-up' },
     });
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
       new Date(Date.now() + 120 * 60_000),
     );
-    const res = await app.inject({ method: 'GET', url: `/reception/clinics/${clinicId}/board?date=${date}` });
+    const res = await app.inject({ method: 'GET', url: `/reception/board?date=${date}`, headers });
     expect(res.statusCode).toBe(200);
     expect(res.json().appointments[0]).toMatchObject({ source: 'phone', patientName: 'Ravi', visitReason: 'follow-up' });
   });

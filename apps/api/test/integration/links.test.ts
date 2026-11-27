@@ -6,7 +6,7 @@ import { actByToken, viewByToken } from '../../src/modules/links/links.service.j
 import { transition } from '../../src/modules/appointments/appointment.service.js';
 import { MockProvider } from '../../src/modules/messaging/provider.js';
 import { processDueMessages } from '../../src/modules/messaging/worker.js';
-import { createTestContext, makeSlot, phone, resetDb, slotState } from '../helpers.js';
+import { createTestContext, makeSlot, makeStaff, phone, resetDb, slotState } from '../helpers.js';
 
 const ctx = createTestContext();
 afterAll(() => ctx.close());
@@ -113,7 +113,8 @@ describe('messages', () => {
 
   it('tells the patient when the clinic cancels, without the visit reason', async () => {
     const { appointment } = await bookWithReason();
-    await transition(ctx.deps, appointment.id, 'cancel', 'clinic');
+    const staff = await makeStaff(ctx.db, appointment.clinicId);
+    await transition(ctx.deps, appointment.id, 'cancel', { actor: 'clinic', ...staff });
     const provider = new MockProvider();
 
     await processDueMessages(ctx.deps, provider);
