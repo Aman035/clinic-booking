@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Deps } from '../../deps.js';
 import { isUniqueViolation, withTx } from '../../db/pool.js';
@@ -52,7 +52,8 @@ export async function bookSlot(deps: Deps, input: BookingInput): Promise<Booking
 
   try {
     const result = await withTx(deps.db, (tx) => bookInTx(deps, tx, input));
-    await afterCommit(deps, result.appointment);
+    // Fan-out is not on the response path: a slow Redis must not slow down bookings.
+    void afterCommit(deps, result.appointment);
     return result;
   } catch (err) {
     // A concurrent request with the same idempotency key may have won the race. Either it
@@ -92,8 +93,8 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
 
   const appt = await tx.query<{ id: string }>(
     `INSERT INTO appointments
-       (slot_id, doctor_id, clinic_id, patient_id, source, visit_reason, idempotency_key)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (slot_id, doctor_id, clinic_id, patient_id, source, visit_reason, idempotency_key, request_hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING id`,
     [
       input.slotId,
@@ -103,6 +104,7 @@ async function bookInTx(deps: Deps, tx: PoolClient, input: BookingInput): Promis
       input.source,
       input.visitReason ?? null,
       input.idempotencyKey ?? null,
+      input.idempotencyKey ? requestHash(input) : null,
     ],
   );
   const appointmentId = appt.rows[0]!.id;
@@ -145,7 +147,9 @@ async function createLink(deps: Deps, tx: PoolClient, appointmentId: string, end
 }
 
 async function scheduleMessages(tx: PoolClient, appointmentId: string, startsAt: Date): Promise<void> {
-  for (const m of planMessages(startsAt, new Date())) {
+  // Use the database clock, not Node's: the worker compares send_at with Postgres now().
+  const { rows } = await tx.query<{ now: Date }>('SELECT now() AS now');
+  for (const m of planMessages(startsAt, rows[0]!.now)) {
     await tx.query(
       `INSERT INTO messages (appointment_id, kind, channel, send_at) VALUES ($1, $2, 'whatsapp', $3)`,
       [appointmentId, m.kind, m.sendAt],
@@ -154,19 +158,24 @@ async function scheduleMessages(tx: PoolClient, appointmentId: string, startsAt:
 }
 
 async function findReplay(deps: Deps, input: BookingInput): Promise<BookingResult | null> {
-  const { rows } = await deps.db.query<{ id: string; slot_id: string; link_id: string }>(
-    `SELECT a.id, a.slot_id, l.id AS link_id
+  const { rows } = await deps.db.query<{ id: string; slot_id: string; link_id: string; request_hash: Buffer | null }>(
+    `SELECT a.id, a.slot_id, a.request_hash, l.id AS link_id
        FROM appointments a JOIN appointment_links l ON l.appointment_id = a.id
       WHERE a.idempotency_key = $1`,
     [input.idempotencyKey],
   );
   const row = rows[0];
   if (!row) return null;
-  if (row.slot_id !== input.slotId) {
-    throw new AppError('IDEMPOTENCY_KEY_REUSED', 'Idempotency key was used for a different slot');
+  if (row.slot_id !== input.slotId || (row.request_hash && !row.request_hash.equals(requestHash(input)))) {
+    throw new AppError('IDEMPOTENCY_KEY_REUSED', 'Idempotency key was used for a different booking');
   }
   const appointment = (await getStaffAppointment(deps.db, row.id))!;
   return { appointment, linkToken: deriveLinkToken(deps.config.LINK_SECRET, row.link_id), replayed: true };
+}
+
+/** What makes two requests "the same booking": slot and patient phone. */
+function requestHash(input: BookingInput): Buffer {
+  return createHash('sha256').update(`${input.slotId}|${input.patientPhone}`).digest();
 }
 
 async function afterCommit(deps: Deps, appointment: StaffAppointment): Promise<void> {

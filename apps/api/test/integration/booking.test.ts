@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
 import { bookSlot, type BookingInput } from '../../src/modules/booking/booking.service.js';
 import { transition } from '../../src/modules/appointments/appointment.service.js';
@@ -111,6 +111,15 @@ describe('idempotent retries', () => {
       'IDEMPOTENCY_KEY_REUSED',
     );
   });
+
+  it('rejects a retry that reuses the key with a different phone number', async () => {
+    const { slotId } = await makeSlot(ctx.db, { capacity: 2 });
+    const key = randomUUID();
+    await bookSlot(ctx.deps, input(slotId, 1, { idempotencyKey: key }));
+    expect(await codeOf(bookSlot(ctx.deps, input(slotId, 2, { idempotencyKey: key })))).toBe(
+      'IDEMPOTENCY_KEY_REUSED',
+    );
+  });
 });
 
 describe('cancellation', () => {
@@ -162,7 +171,8 @@ describe('live updates', () => {
     ctx.events.length = 0;
     await bookSlot(ctx.deps, input(slotId, 1, { source: 'phone' }));
 
-    expect(ctx.events.map((e) => e.type)).toEqual(['appointment.upserted', 'slot.updated']);
+    // Published after the response, off the request path.
+    await vi.waitFor(() => expect(ctx.events.map((e) => e.type)).toEqual(['appointment.upserted', 'slot.updated']));
     expect(ctx.events.every((e) => e.clinicId === clinicId)).toBe(true);
   });
 });
