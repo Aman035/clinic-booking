@@ -1,0 +1,232 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, ApiError, newIdempotencyKey, type Clinic, type Doctor, type Slot } from '../api';
+import { TokenSlip } from '../components/TokenSlip';
+import { dayChip, formatTime } from '../format';
+
+interface Booked {
+  startsAt: string;
+  manageUrl: string;
+  linkToken: string;
+}
+
+const DAYS = Array.from({ length: 7 }, (_, i) => dayChip(i));
+
+/**
+ * Patient self-booking on one screen: clinic, doctor, day, time, then name and phone.
+ * No account. The confirmation link is shown here and also sent by WhatsApp/SMS.
+ */
+export function BookPage() {
+  const [clinics, setClinics] = useState<Clinic[] | null>(null);
+  const [clinic, setClinic] = useState<Clinic | null>(null);
+  const [doctors, setDoctors] = useState<Doctor[] | null>(null);
+  const [doctor, setDoctor] = useState<Doctor | null>(null);
+  const [day, setDay] = useState(DAYS[0]!.iso);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [booked, setBooked] = useState<Booked | null>(null);
+
+  useEffect(() => {
+    api<Clinic[]>('/clinics').then(setClinics).catch((e: ApiError) => setError(e.message));
+  }, []);
+
+  useEffect(() => {
+    if (!clinic) return;
+    setDoctors(null);
+    api<Doctor[]>(`/clinics/${clinic.id}/doctors`).then(setDoctors).catch((e: ApiError) => setError(e.message));
+  }, [clinic]);
+
+  const loadSlots = () => {
+    if (!doctor) return;
+    setSlots(null);
+    api<Slot[]>(`/doctors/${doctor.id}/slots?date=${day}`).then(setSlots).catch((e: ApiError) => setError(e.message));
+  };
+  useEffect(loadSlots, [doctor, day]);
+
+  if (booked && clinic && doctor) {
+    return (
+      <main className="page">
+        <h1>You're booked</h1>
+        <TokenSlip startsAt={booked.startsAt} doctor={doctor} clinic={clinic} status="booked" />
+        <p className="lead">We've sent this to your phone on WhatsApp. Use the link in that message to confirm or cancel later.</p>
+        <div className="actions">
+          <a className="btn btn--primary" href={`#/a/${booked.linkToken}`}>Open my appointment</a>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="page">
+      <h1>Book a doctor</h1>
+      {error && <p className="error" role="alert">{error}</p>}
+
+      <fieldset className="step">
+        <legend>Clinic</legend>
+        {!clinics && !error && <p className="muted">Loading clinics…</p>}
+        <div className="choices">
+          {clinics?.map((c) => (
+            <button
+              key={c.id}
+              className="choice"
+              aria-pressed={clinic?.id === c.id}
+              onClick={() => {
+                setClinic(c);
+                setDoctor(null);
+                setSlot(null);
+              }}
+            >
+              {c.name}
+              <span>{c.address}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      {clinic && (
+        <fieldset className="step">
+          <legend>Doctor</legend>
+          {!doctors && <p className="muted">Loading doctors…</p>}
+          <div className="choices">
+            {doctors?.map((d) => (
+              <button
+                key={d.id}
+                className="choice"
+                aria-pressed={doctor?.id === d.id}
+                onClick={() => {
+                  setDoctor(d);
+                  setSlot(null);
+                }}
+              >
+                {d.name}
+                <span>{d.specialty}</span>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {doctor && (
+        <fieldset className="step">
+          <legend>Day and time</legend>
+          <div className="days" role="group" aria-label="Day">
+            {DAYS.map((d) => (
+              <button
+                key={d.iso}
+                className="day"
+                aria-pressed={day === d.iso}
+                onClick={() => {
+                  setDay(d.iso);
+                  setSlot(null);
+                }}
+              >
+                {d.label}
+                <span>{d.sub}</span>
+              </button>
+            ))}
+          </div>
+          {notice && <p className="error" role="alert">{notice}</p>}
+          {!slots && <p className="muted">Loading times…</p>}
+          {slots?.length === 0 && <p className="muted">No free times on this day. Try another day.</p>}
+          <div className="times" role="group" aria-label="Time">
+            {slots?.map((s) => (
+              <button
+                key={s.id}
+                className="time"
+                aria-pressed={slot?.id === s.id}
+                onClick={() => {
+                  setSlot(s);
+                  setNotice(null);
+                }}
+              >
+                {formatTime(s.startsAt)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {slot && (
+        <DetailsForm
+          slot={slot}
+          onBooked={setBooked}
+          onSlotGone={(message) => {
+            setNotice(message);
+            setSlot(null);
+            loadSlots();
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+function DetailsForm({
+  slot,
+  onBooked,
+  onSlotGone,
+}: {
+  slot: Slot;
+  onBooked: (b: Booked) => void;
+  onSlotGone: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // One key per slot choice. If the response is lost and the patient taps again,
+  // the server recognises the retry and returns the same booking instead of a second one.
+  const key = useRef(newIdempotencyKey());
+  useEffect(() => {
+    key.current = newIdempotencyKey();
+  }, [slot.id]);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<Booked>('/bookings', {
+        method: 'POST',
+        body: { slotId: slot.id, name: form.get('name'), phone: form.get('phone') },
+        idempotencyKey: key.current,
+        retry: true,
+      });
+      onBooked(res);
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.code === 'SLOT_FULL' || e.code === 'SLOT_IN_PAST') {
+        onSlotGone(`Someone just took ${formatTime(slot.startsAt)}. Pick another time.`);
+      } else if (e.code === 'ALREADY_BOOKED') {
+        setError('You already have this time booked. Check your WhatsApp for the link.');
+      } else if (e.code === 'VALIDATION_FAILED') {
+        setError('Check your name and enter a 10 digit mobile number.');
+      } else {
+        setError(e.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="step" onSubmit={submit}>
+      <fieldset>
+        <legend>Your details</legend>
+        <label>
+          Name
+          <input name="name" required maxLength={80} autoComplete="name" />
+        </label>
+        <label>
+          Mobile number
+          <input name="phone" required inputMode="tel" autoComplete="tel" placeholder="98123 45678" />
+        </label>
+        <p className="muted small">We'll send the confirmation to this number on WhatsApp, or SMS if you don't use WhatsApp.</p>
+      </fieldset>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn btn--primary btn--wide" disabled={busy}>
+        {busy ? 'Booking…' : `Book ${formatTime(slot.startsAt)}`}
+      </button>
+    </form>
+  );
+}
