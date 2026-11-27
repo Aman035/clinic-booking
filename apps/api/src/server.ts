@@ -18,7 +18,6 @@ import { linksRoutes } from './modules/links/links.routes.js';
 import { receptionRoutes } from './modules/reception/reception.routes.js';
 import type { MockProvider } from './modules/messaging/provider.js';
 import { StreamHub } from './modules/reception/stream-hub.js';
-import { waitlistRoutes } from './modules/waitlist/waitlist.routes.js';
 
 export interface AppOptions {
   config: Config;
@@ -33,11 +32,10 @@ export interface AppOptions {
   logger?: boolean;
 }
 
-/** Link tokens, offer tokens, stream tickets and phone numbers never reach the access log. */
+/** Link tokens, stream tickets and phone numbers never reach the access log. */
 export function redactUrl(url: string): string {
   return url
     .replace(/\/links\/[^/?]+/, '/links/:token')
-    .replace(/\/waitlist\/offers\/[^/?]+/, '/waitlist/offers/:token')
     .replace(/([?&](?:ticket|phone)=)[^&]+/g, '$1redacted');
 }
 
@@ -115,7 +113,6 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await app.register(async (r) => catalogRoutes(r, deps));
   await app.register(async (r) => bookingRoutes(r, deps));
   await app.register(async (r) => linksRoutes(r, deps));
-  await app.register(async (r) => waitlistRoutes(r, deps));
   await app.register(async (r) => authRoutes(r, deps, hub));
   await app.register(async (r) => receptionRoutes(r, deps, hub));
 

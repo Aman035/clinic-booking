@@ -1,7 +1,7 @@
 /**
- * Work that runs after a response has been sent (publishing events, offering a freed seat to the
- * waitlist). Tracked so graceful shutdown can let it finish before closing the database pool,
- * instead of cutting it off mid-transaction.
+ * Work that runs after a response has been sent (publishing events to receptionist screens).
+ * Tracked so graceful shutdown can let it finish before closing the database pool, instead of
+ * cutting it off mid-transaction.
  */
 export class Background {
   private readonly pending = new Set<Promise<unknown>>();

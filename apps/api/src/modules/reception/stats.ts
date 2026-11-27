@@ -15,7 +15,6 @@ export interface DayStats {
    */
   avgWaitMinutes: number | null;
   p90WaitMinutes: number | null;
-  waitlistFills: number;
   /** Messaging spend per appointment that went ahead, in paise, before GST. */
   messagePaisePerAppointment: number | null;
 }
@@ -37,16 +36,12 @@ export async function dayStats(q: Queryable, clinicId: string, from: Date, to: D
        round(avg(greatest(wait_min, 0)) FILTER (WHERE wait_min IS NOT NULL))::int AS "avgWaitMinutes",
        round((percentile_cont(0.9) WITHIN GROUP (ORDER BY greatest(wait_min, 0))
               FILTER (WHERE wait_min IS NOT NULL))::numeric)::int AS "p90WaitMinutes",
-       (SELECT count(*)::int FROM waitlist_offers o WHERE o.claimed_at IS NOT NULL
-           AND o.slot_id IN (SELECT slot_id FROM day)) AS "waitlistFills",
-       -- All spend tied to the day's slots (including waitlist offers and messages to people who
-       -- later cancelled), divided by appointments that went ahead. Errs on the high side.
+       -- All spend for the day's appointments (including messages to people who later cancelled),
+       -- divided by appointments that went ahead. Errs on the high side.
        (SELECT round(coalesce(sum(m.cost_paise), 0)::numeric
                      / nullif((SELECT count(*) FROM day WHERE status <> 'cancelled'), 0))::int
           FROM messages m
-          LEFT JOIN waitlist_offers o ON o.id = m.waitlist_offer_id
-         WHERE m.status = 'sent'
-           AND (m.appointment_id IN (SELECT id FROM day) OR o.slot_id IN (SELECT slot_id FROM day))
+         WHERE m.status = 'sent' AND m.appointment_id IN (SELECT id FROM day)
        ) AS "messagePaisePerAppointment"
      FROM day`,
     [clinicId, from, to],

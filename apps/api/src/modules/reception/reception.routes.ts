@@ -20,7 +20,6 @@ import { bearerToken } from '../auth/bearer.js';
 import { manageUrl } from '../booking/booking.routes.js';
 import { bookSlot } from '../booking/booking.service.js';
 import { addLeave, getSchedule, replaceSchedule } from '../schedule/schedule.service.js';
-import { offerFreedSeat } from '../waitlist/waitlist.service.js';
 import { dayStats } from './stats.js';
 import type { StreamHub } from './stream-hub.js';
 
@@ -58,12 +57,10 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
 
     const [doctors, slots, appointments] = await Promise.all([
       deps.db.query(
-        `SELECT d.id, d.name, d.specialty, ${RUNNING_LATE_TODAY} AS "runningLateMinutes",
-                (SELECT count(*)::int FROM waitlist_entries w
-                  WHERE w.doctor_id = d.id AND w.day = $2::date AND w.status = 'waiting') AS waiting
+        `SELECT d.id, d.name, d.specialty, ${RUNNING_LATE_TODAY} AS "runningLateMinutes"
            FROM doctors d JOIN clinics c ON c.id = d.clinic_id
           WHERE d.clinic_id = $1 ORDER BY d.name`,
-        [clinicId, date],
+        [clinicId],
       ),
       deps.db.query(
         `SELECT s.id, s.doctor_id AS "doctorId", s.starts_at AS "startsAt", s.ends_at AS "endsAt",
@@ -182,8 +179,6 @@ export function receptionRoutes(app: FastifyInstance, deps: Deps, hub: StreamHub
     await deps.bus
       .publish({ type: 'slot.updated', clinicId: staff.clinicId, slot })
       .catch((err) => deps.log.warn({ err }, 'failed to publish slot update'));
-    // Extra seats go to the waitlist first.
-    deps.background.run(() => offerFreedSeat(deps, id));
     return slot;
   });
 
