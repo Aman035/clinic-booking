@@ -103,7 +103,7 @@ interface), OTP verification of phone numbers, multiple languages.
 | Peak reads | 17 x 10, and 85 x 10 in a burst | **~170 / s, up to ~850 / s** |
 | Link opens | ~2 per appointment (after the confirmation, again after the reminder) | **~140k / day** |
 | Messages | 2 per appointment, plus clinic-cancellation notices | **~150k / day**, peaks of 30 to 50 / s when reminders cluster |
-| Live screens | 1,500 SSE connections | ~60 heartbeats / s, ~3 events per appointment: **~210k events / day** |
+| Live screens | 1,500 SSE (Server-Sent Events) connections | ~60 heartbeats / s, ~3 events per appointment: **~210k events / day** |
 
 Takeaways: writes are small (a single Postgres primary handles hundreds of these transactions a
 second). Reads dominate and are cacheable for a few seconds. The real risk is not volume but
@@ -131,7 +131,9 @@ A primary with 4 vCPU, 16 GB RAM and 200 GB of storage covers year one with head
 
 ### 4.1 Principles
 
-- **REST over JSON**, resource-oriented, with one stream endpoint (SSE) for the live board.
+- **REST over JSON**, resource-oriented, with one stream endpoint for the live board using SSE
+  (Server-Sent Events: a long-lived HTTP response the server writes events into, read in the
+  browser with `EventSource`).
 - **Idempotency everywhere it matters.** `POST /bookings` takes an `Idempotency-Key`; a retry
   returns the original booking. Cancel is idempotent by design.
 - **Typed errors.** `{"error": {"code": "SLOT_FULL", "message": "..."}}`. Clients switch on the code,
@@ -317,11 +319,11 @@ sequenceDiagram
 
   A->>API: POST /bookings (slot 42)
   B->>API: POST /bookings (slot 42)
-  API->>PG: BEGIN; UPDATE slots SET booked_count+1<br/>WHERE id=42 AND booked_count < capacity
+  API->>PG: BEGIN, then UPDATE slots SET booked_count+1<br/>WHERE id=42 AND booked_count < capacity
   Note over PG: A's update takes the row lock
   API->>PG: (B) same UPDATE, waits on the lock
   PG-->>API: A: 1 row updated
-  API->>PG: A: insert appointment, link, messages; COMMIT
+  API->>PG: A: insert appointment, link, messages, then COMMIT
   Note over PG: lock released, B re-checks WHERE<br/>against the committed row
   PG-->>API: B: 0 rows updated
   API-->>A: 201 booked

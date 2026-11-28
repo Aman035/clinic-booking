@@ -135,6 +135,9 @@ flowchart LR
 - **Redis** is only for fan-out. A booking handled by one API instance is published to
   `clinic:<id>`, and every instance forwards it to the receptionist screens connected to it. If
   Redis is down, screens fall back to their periodic refresh and no data is lost.
+- **Live updates use SSE (Server-Sent Events):** the board opens one long-lived HTTP request and
+  the server pushes a small text event down it whenever something changes. It is one-way, built
+  into browsers (`EventSource`), and reconnects on its own.
 - **The API is stateless.** Any instance can serve any request, including SSE streams.
 - **Messaging** is a table in Postgres, claimed by workers with `FOR UPDATE SKIP LOCKED`.
   Scheduling a message is part of the booking transaction, so a booking cannot exist without its
@@ -268,7 +271,7 @@ flowchart LR
   M -->|"due and appointment still live,<br/>claimed with FOR UPDATE SKIP LOCKED"| W[Worker on every API instance]
   W -->|WhatsApp utility template| OK[sent, cost recorded]
   W -->|failed| SMS[retry as SMS<br/>with backoff, max 3]
-  X[Cancellation] -->|"skips pending and in-flight;<br/>clinic cancel adds a notice"| M
+  X[Cancellation] -->|"skips pending and in-flight,<br/>clinic cancel adds a notice"| M
 ```
 
 Each appointment gets its confirmation with the link right away and one reminder: 24 hours before,
