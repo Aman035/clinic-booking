@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, newIdempotencyKey, type Clinic, type Doctor, type Slot } from '../api';
-import { TokenSlip } from '../components/TokenSlip';
 import { dayChip, formatTime } from '../format';
+import { navigate } from '../router';
 
 interface Booked {
-  startsAt: string;
-  manageUrl: string;
   linkToken: string;
+}
+
+interface Details {
+  name: string;
+  phone: string;
 }
 
 const DAYS = Array.from({ length: 7 }, (_, i) => dayChip(i));
 
 /**
  * Patient self-booking on one screen: clinic, doctor, day, time, then name and phone.
- * No account. The booking is the confirmation; the link to cancel is shown here and sent by
- * WhatsApp/SMS. `clinicId`/`doctorId` pre-select a doctor (from "Book another time").
+ * No account. The booking is the confirmation: on success the patient lands on their appointment
+ * page, the same link that is sent by WhatsApp/SMS. `clinicId`/`doctorId` pre-select a doctor
+ * (from "Book another time").
  */
 export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?: string } = {}) {
   const [clinics, setClinics] = useState<Clinic[] | null>(null);
@@ -26,7 +30,8 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
   const [slot, setSlot] = useState<Slot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [booked, setBooked] = useState<Booked | null>(null);
+  // Kept here so the patient does not retype them if their chosen time is taken.
+  const [details, setDetails] = useState<Details>({ name: '', phone: '' });
 
   useEffect(() => {
     api<Clinic[]>('/clinics')
@@ -44,7 +49,9 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
     api<Doctor[]>(`/clinics/${clinic.id}/doctors`)
       .then((list) => {
         setDoctors(list);
-        const preset = list.find((d) => d.id === doctorId);
+        // Pre-selected from "Book another time", or the clinic's only doctor.
+        const preset =
+          list.find((d) => d.id === doctorId) ?? (list.length === 1 ? list[0] : undefined);
         if (preset) setDoctor(preset);
       })
       .catch((e: ApiError) => setError(e.message));
@@ -58,24 +65,6 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
       .catch((e: ApiError) => setError(e.message));
   };
   useEffect(loadSlots, [doctor, day]);
-
-  if (booked && clinic && doctor) {
-    return (
-      <main className="page">
-        <h1>You're booked</h1>
-        <TokenSlip startsAt={booked.startsAt} doctor={doctor} clinic={clinic} status="booked" />
-        <p className="lead">
-          Your booking is confirmed and we've sent the details to your phone on WhatsApp. If you
-          can't make it, use the link in that message to cancel or pick another time.
-        </p>
-        <div className="actions">
-          <a className="btn btn--primary" href={`#/a/${booked.linkToken}`}>
-            Open my appointment
-          </a>
-        </div>
-      </main>
-    );
-  }
 
   return (
     <main className="page">
@@ -193,7 +182,9 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
       {slot && (
         <DetailsForm
           slot={slot}
-          onBooked={setBooked}
+          details={details}
+          onDetails={setDetails}
+          onBooked={(b) => navigate(`/a/${b.linkToken}`)}
           onSlotGone={(message) => {
             setNotice(message);
             setSlot(null);
@@ -207,10 +198,14 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
 
 function DetailsForm({
   slot,
+  details,
+  onDetails,
   onBooked,
   onSlotGone,
 }: {
   slot: Slot;
+  details: Details;
+  onDetails: (update: (d: Details) => Details) => void;
   onBooked: (b: Booked) => void;
   onSlotGone: (message: string) => void;
 }) {
@@ -264,12 +259,21 @@ function DetailsForm({
         </legend>
         <label>
           Name
-          <input name="name" required maxLength={80} autoComplete="name" />
+          <input
+            name="name"
+            required
+            maxLength={80}
+            autoComplete="name"
+            value={details.name}
+            onChange={(e) => onDetails((d) => ({ ...d, name: e.target.value }))}
+          />
         </label>
         <label>
           Mobile number
           <input
             name="phone"
+            value={details.phone}
+            onChange={(e) => onDetails((d) => ({ ...d, phone: e.target.value }))}
             required
             inputMode="tel"
             autoComplete="tel"

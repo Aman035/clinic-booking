@@ -67,11 +67,17 @@ export function ManagePage({ token }: { token: string }) {
               ? load.error.message
               : 'Check that you opened the full link from your message, or call the clinic.'}
         </p>
-        {load.error.code === 'NETWORK' && (
-          <button className="btn" onClick={() => location.reload()}>
-            Try again
-          </button>
-        )}
+        <div className="actions">
+          {load.error.code === 'NETWORK' ? (
+            <button className="btn" onClick={() => location.reload()}>
+              Try again
+            </button>
+          ) : (
+            <a className="btn btn--primary" href="#/">
+              Book an appointment
+            </a>
+          )}
+        </div>
       </main>
     );
   }
@@ -79,6 +85,13 @@ export function ManagePage({ token }: { token: string }) {
   const { view } = load;
   return (
     <main className="page">
+      <h1>
+        {view.status === 'booked'
+          ? "You're booked"
+          : view.status === 'cancelled'
+            ? 'Appointment cancelled'
+            : 'Your appointment'}
+      </h1>
       <TokenSlip
         startsAt={view.startsAt}
         timezone={view.timezone}
@@ -96,7 +109,8 @@ export function ManagePage({ token }: { token: string }) {
 
       {view.status === 'booked' && (
         <p className="lead">
-          You're booked. If you can't make it, cancel here so someone else can have the slot.
+          The details are on your WhatsApp too. If you can't make it, cancel here so someone else
+          can have the slot.
         </p>
       )}
       {view.status === 'cancelled' && (

@@ -146,7 +146,6 @@ export interface DayStats {
   clinicCancellations: number;
   patientCancellations: number;
   avgWaitMinutes: number | null;
-  p90WaitMinutes: number | null;
   messagePaisePerAppointment: number | null;
 }
 
