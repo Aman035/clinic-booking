@@ -1,5 +1,6 @@
 # `make up` (or `docker compose up --build`) runs the whole stack:
 #   web  http://localhost:8080      api  http://localhost:3000
+# `make db-ui` adds a database viewer at http://localhost:8081
 services:
   postgres:
     image: postgres:17-alpine
@@ -52,6 +53,18 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Database viewer for local development. Not started by default:
+  #   make db-ui   (or: docker compose --profile tools up -d adminer)
+  adminer:
+    image: adminer:4
+    profiles: ["tools"]
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "8081:8080"
+    depends_on:
+      - postgres
 
   web:
     build:

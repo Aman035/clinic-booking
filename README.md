@@ -64,6 +64,8 @@ make up      # Postgres, Redis, API and web app in Docker, seeded with demo clin
 make demo    # 200 concurrent bookings on one freed slot
 make check   # install, typecheck, run all tests, build
 make down
+make db-ui   # optional: database viewer (Adminer) at http://localhost:8081
+make psql    # optional: psql shell in the Postgres container
 ```
 
 | | URL |

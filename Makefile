@@ -1,4 +1,4 @@
-.PHONY: up down check test typecheck demo dev install
+.PHONY: up down check test typecheck demo dev install db-ui psql
 
 ## Run the whole stack in Docker: web on :8080, API on :3000.
 up:
@@ -33,3 +33,12 @@ demo:
 dev:
 	docker compose up -d --wait postgres redis
 	npx --yes concurrently -n api,web "npm run dev:api" "npm run dev:web"
+
+## Database viewer (Adminer) at http://localhost:8081
+db-ui:
+	docker compose --profile tools up -d adminer
+	@echo "\n  Adminer: http://localhost:8081/?pgsql=postgres&username=clinic&db=clinic\n  System: PostgreSQL   Server: postgres   User: clinic   Password: clinic   Database: clinic\n"
+
+## psql shell inside the Postgres container
+psql:
+	docker compose exec postgres psql -U clinic clinic
