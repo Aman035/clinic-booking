@@ -490,9 +490,23 @@ Web (`apps/web/.env.example`), read at build time:
 | `VITE_API_URL` | Where the API lives |
 | `VITE_BASE` | Path the app is served from: `/` locally, `/<repo>/` on GitHub Pages |
 
-Hosting plan: the web app is static and goes on GitHub Pages (hash routing means patient links
-work without server rewrites). The API runs as one container on any host that runs Docker, with
-managed Postgres and Redis.
+**Deploying (free tiers):** web app on GitHub Pages, API on Render, Postgres on Neon. One API
+instance, so no Redis: live updates use the in-process event bus. Everything is set up by
+[`render.yaml`](render.yaml) and [`.github/workflows/pages.yml`](.github/workflows/pages.yml),
+both deploying from the `deploy` branch.
+
+1. **Neon:** create a project in the Singapore region (next to Render's) and copy the **direct**
+   connection string, not the `-pooler` one. The migrator and slot generator use session-level
+   advisory locks, which a transaction-mode pooler does not support.
+2. **Render:** New > Blueprint, pick this repo. When asked, set `DATABASE_URL` (from Neon),
+   `PUBLIC_WEB_URL` (`https://<user>.github.io/<repo>`) and `CORS_ORIGINS`
+   (`https://<user>.github.io`). `LINK_SECRET` is generated for you.
+3. **GitHub:** add the repository variable `API_URL` (the Render URL), and under Settings > Pages
+   serve from the `gh-pages` branch. Push to `deploy` (or run the workflow) to publish the web app.
+4. Check it: `API_URL=https://<render-url> npm run demo`.
+
+Render's free plan sleeps after about 15 minutes idle; the first request after that takes about a
+minute while it wakes. Open the app a few minutes before showing it.
 
 > **A hosted demo holds only made-up data.** The demo password is published here so reviewers can
 > sign in, and `DEV_INBOX` lets anyone read the mocked messages for a number. For anything that is

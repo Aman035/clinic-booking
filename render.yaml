@@ -1,0 +1,38 @@
+# Render blueprint for the API (free plan). Deploys from the `deploy` branch.
+# Secrets marked `sync: false` are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: clinic-booking-api
+    runtime: docker
+    plan: free
+    region: singapore # closest Render region to India
+    branch: deploy
+    dockerContext: .
+    dockerfilePath: ./apps/api/Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # Neon *direct* connection string (not the "-pooler" one: the migrator and slot generator
+      # use session-level advisory locks, which a transaction-mode pooler does not support).
+      - key: DATABASE_URL
+        sync: false
+      # e.g. https://<github-user>.github.io/<repo>   (used to build patient links)
+      - key: PUBLIC_WEB_URL
+        sync: false
+      # e.g. https://<github-user>.github.io          (the browser origin, no path)
+      - key: CORS_ORIGINS
+        sync: false
+      - key: LINK_SECRET
+        generateValue: true
+      - key: SEED_ON_START
+        value: "true"
+      # Render terminates TLS in front of the app; trust exactly that proxy hop.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # Lets the 200-request load demo run against the hosted API.
+      - key: RATE_LIMIT_BOOKINGS_PER_MIN
+        value: "1000"
+      # Demo only: mocked WhatsApp/SMS messages readable at /#/inbox. Data here is made up.
+      - key: DEV_INBOX
+        value: "true"
+      # One instance, no Redis: live updates use the in-process event bus.

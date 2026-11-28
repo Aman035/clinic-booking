@@ -1,0 +1,54 @@
+# Builds the web app and publishes it to the gh-pages branch, which GitHub Pages serves.
+# Set the repository variable API_URL (Settings > Secrets and variables > Actions > Variables)
+# to the Render URL, e.g. https://clinic-booking-api.onrender.com
+name: Deploy web to GitHub Pages
+
+on:
+  push:
+    branches: [deploy]
+    paths: ['apps/web/**', 'package-lock.json', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the API URL is set
+        run: |
+          if [ -z "${{ vars.API_URL }}" ]; then
+            echo "::error::Set the repository variable API_URL to the deployed API URL first."
+            exit 1
+          fi
+
+      - run: npm ci --workspace=apps/web --include-workspace-root
+
+      - name: Build
+        run: npm run build -w apps/web
+        env:
+          VITE_API_URL: ${{ vars.API_URL }}
+          VITE_BASE: /${{ github.event.repository.name }}/
+
+      - name: Publish to gh-pages
+        run: |
+          cd apps/web/dist
+          touch .nojekyll
+          git init -q -b gh-pages
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy web from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
