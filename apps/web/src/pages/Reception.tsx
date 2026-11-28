@@ -14,6 +14,7 @@ import {
 import { formatDay, formatTime, isoDate, STATUS_LABEL } from '../format';
 import { getSession, onSessionChange, setSession, type StaffSession } from '../session';
 import { Brand } from '../components/Brand';
+import { expandBlocks, groupRules, type HoursBlock } from '../hours';
 
 /**
  * The receptionist screen: the clinic's day on one board, kept live over SSE.
@@ -235,8 +236,15 @@ function ClinicBoard({ session }: { session: StaffSession }) {
   }, [board]);
 
   const counts = useMemo(() => {
-    const c = { booked: 0, checked_in: 0, completed: 0, cancelled: 0 } as Record<string, number>;
-    for (const a of board?.appointments ?? []) c[a.status] = (c[a.status] ?? 0) + 1;
+    const c = {
+      booked: 0,
+      checked_in: 0,
+      in_consultation: 0,
+      completed: 0,
+      no_show: 0,
+      cancelled: 0,
+    };
+    for (const a of board?.appointments ?? []) c[a.status] += 1;
     return c;
   }, [board]);
 
@@ -295,23 +303,24 @@ function ClinicBoard({ session }: { session: StaffSession }) {
 
       <main className="board__body">
         <section className="summary" aria-label="The day at a glance">
-          <dl className="summary__group">
-            <div>
-              <dt>Booked</dt>
-              <dd>{counts.booked}</dd>
-            </div>
-            <div>
-              <dt>Checked in</dt>
-              <dd>{counts.checked_in}</dd>
-            </div>
-            <div>
-              <dt>Seen</dt>
-              <dd>{counts.completed}</dd>
-            </div>
-            <div>
-              <dt>Cancelled</dt>
-              <dd>{counts.cancelled}</dd>
-            </div>
+          <dl className="summary__group" aria-label="Today's visits">
+            <Figure label="Booked" value={counts.booked} hint="Booked and not arrived yet" />
+            <Figure
+              label="Waiting"
+              value={counts.checked_in}
+              hint="Checked in, waiting to be called"
+            />
+            <Figure
+              label="With doctor"
+              value={counts.in_consultation}
+              hint="Called in, consultation in progress"
+            />
+            <Figure label="Seen" value={counts.completed} hint="Consultation done" />
+            <Figure
+              label="No-shows"
+              value={counts.no_show}
+              hint="Marked as not turning up, after their time had started"
+            />
           </dl>
           <DayNumbers stats={board.stats} />
         </section>
@@ -390,34 +399,45 @@ function ClinicBoard({ session }: { session: StaffSession }) {
 }
 
 /** The day's numbers behind the product goals. Wait time counts from slot start (or late arrival). */
+/** One labelled number in the summary, with a plain-language explanation on hover. */
+function Figure({ label, value, hint }: { label: string; value: string | number; hint: string }) {
+  return (
+    <div title={hint}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+/** The day's numbers behind the product goals: wait time, cancellations, messaging cost. */
 function DayNumbers({ stats }: { stats: DayStats }) {
-  const dash = (v: number | null, unit = '') => (v === null ? 'n/a' : `${v}${unit}`);
-  const rupees =
+  const wait = stats.avgWaitMinutes === null ? 'n/a' : `${stats.avgWaitMinutes} min`;
+  const cost =
     stats.messagePaisePerAppointment === null
       ? 'n/a'
       : `₹${(stats.messagePaisePerAppointment / 100).toFixed(2)}`;
   return (
-    <dl className="summary__group summary__group--metrics" aria-label="Today's numbers">
-      <div>
-        <dt>Avg wait</dt>
-        <dd>{dash(stats.avgWaitMinutes, ' min')}</dd>
-      </div>
-      <div>
-        <dt>90% seen within</dt>
-        <dd>{dash(stats.p90WaitMinutes, ' min')}</dd>
-      </div>
-      <div>
-        <dt>No-shows</dt>
-        <dd>{stats.noShows}</dd>
-      </div>
-      <div>
-        <dt>Cancelled by clinic</dt>
-        <dd>{stats.clinicCancellations}</dd>
-      </div>
-      <div>
-        <dt>Messages per appt</dt>
-        <dd>{rupees}</dd>
-      </div>
+    <dl className="summary__group summary__group--metrics" aria-label="Against the goals">
+      <Figure
+        label="Average wait"
+        value={wait}
+        hint="From appointment time (or arrival, if they came late) to being called in. Only patients already called in count."
+      />
+      <Figure
+        label="Cancelled by patient"
+        value={stats.patientCancellations}
+        hint="Patients who cancelled from their link"
+      />
+      <Figure
+        label="Cancelled by clinic"
+        value={stats.clinicCancellations}
+        hint="Appointments the clinic cancelled; the patient was told"
+      />
+      <Figure
+        label="Messaging per appointment"
+        value={cost}
+        hint="WhatsApp/SMS spend for today's appointments, before GST, divided by appointments that went ahead"
+      />
     </dl>
   );
 }
@@ -453,6 +473,8 @@ function AppointmentChip({
     }
   };
   const upcoming = appt.status === 'booked';
+  // No-show only makes sense once the appointment time has come.
+  const started = new Date(appt.startsAt).getTime() <= Date.now();
   return (
     <div className={`chip chip--${appt.status}${flash ? ' chip--flash' : ''}`}>
       <p className="chip__name">
@@ -465,7 +487,7 @@ function AppointmentChip({
       </p>
       {appt.visitReason && <p className="chip__reason">{appt.visitReason}</p>}
       <div className="chip__actions">
-        {upcoming && (
+        {upcoming && !askCancel && (
           <button disabled={busy} onClick={() => act('check_in')}>
             Check in
           </button>
@@ -480,7 +502,7 @@ function AppointmentChip({
             Done
           </button>
         )}
-        {upcoming && (
+        {upcoming && started && !askCancel && (
           <button disabled={busy} onClick={() => act('no_show')}>
             No-show
           </button>
@@ -544,19 +566,34 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /** Weekly hours and leave for one doctor. Slots follow automatically. */
 function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => void }) {
-  const [rules, setRules] = useState<ScheduleRule[] | null>(null);
+  const [blocks, setBlocks] = useState<HoursBlock[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [affected, setAffected] = useState<StaffAppointment[] | null>(null);
 
   useEffect(() => {
     api<{ rules: ScheduleRule[] }>(`/reception/doctors/${doctor.id}/schedule`, { auth: true })
-      .then((r) => setRules(r.rules))
+      .then((r) => setBlocks(groupRules(r.rules)))
       .catch((e: ApiError) => setError(e.message));
   }, [doctor.id]);
 
-  const update = (i: number, patch: Partial<ScheduleRule>) =>
-    setRules((rs) => rs && rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const update = (i: number, patch: Partial<HoursBlock>) =>
+    setBlocks((bs) => bs && bs.map((b, j) => (j === i ? { ...b, ...patch } : b)));
+  const toggleDay = (i: number, day: number) =>
+    setBlocks(
+      (bs) =>
+        bs &&
+        bs.map((b, j) =>
+          j !== i
+            ? b
+            : {
+                ...b,
+                days: b.days.includes(day)
+                  ? b.days.filter((d) => d !== day)
+                  : [...b.days, day].sort(),
+              },
+        ),
+    );
 
   async function saveHours() {
     setError(null);
@@ -564,10 +601,10 @@ function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => voi
     try {
       const r = await api<{ rules: ScheduleRule[] }>(`/reception/doctors/${doctor.id}/schedule`, {
         method: 'PUT',
-        body: { rules },
+        body: { rules: expandBlocks(blocks ?? []) },
         auth: true,
       });
-      setRules(r.rules);
+      setBlocks(groupRules(r.rules));
       setSaved(true);
     } catch (e) {
       setError((e as ApiError).message);
@@ -646,58 +683,40 @@ function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => voi
         )}
 
         <h3>Weekly hours</h3>
-        {!rules && !error && <p className="muted">Loading…</p>}
-        {rules && (
+        <p className="muted small">
+          Slots are created from these hours two weeks ahead. Empty slots outside them close; slots
+          with patients are never touched.
+        </p>
+        {!blocks && !error && <p className="muted">Loading…</p>}
+        {blocks && (
           <>
-            <table className="hours">
-              <thead>
-                <tr>
-                  <th>Day</th>
-                  <th>From</th>
-                  <th>To</th>
-                  <th>Slot</th>
-                  <th>Seats</th>
-                  <th>
-                    <span className="visually-hidden">Remove</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rules.map((r, i) => (
-                  <tr key={i}>
-                    <td>
-                      <select
-                        aria-label="Day"
-                        value={r.weekday}
-                        onChange={(e) => update(i, { weekday: Number(e.target.value) })}
-                      >
-                        {WEEKDAYS.map((d, k) => (
-                          <option key={d} value={k + 1}>
-                            {d}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
+            <div className="blocks">
+              {blocks.length === 0 && (
+                <p className="muted">No hours set. Patients cannot book this doctor.</p>
+              )}
+              {blocks.map((b, i) => (
+                <div className="block" key={i}>
+                  <div className="block__times">
+                    <label>
+                      From
                       <input
-                        aria-label="From"
                         type="time"
-                        value={r.startTime}
+                        value={b.startTime}
                         onChange={(e) => update(i, { startTime: e.target.value })}
                       />
-                    </td>
-                    <td>
+                    </label>
+                    <label>
+                      To
                       <input
-                        aria-label="To"
                         type="time"
-                        value={r.endTime}
+                        value={b.endTime}
                         onChange={(e) => update(i, { endTime: e.target.value })}
                       />
-                    </td>
-                    <td>
+                    </label>
+                    <label>
+                      Slot
                       <select
-                        aria-label="Slot length"
-                        value={r.slotMinutes}
+                        value={b.slotMinutes}
                         onChange={(e) => update(i, { slotMinutes: Number(e.target.value) })}
                       >
                         {[10, 15, 20, 30].map((m) => (
@@ -706,11 +725,11 @@ function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => voi
                           </option>
                         ))}
                       </select>
-                    </td>
-                    <td>
+                    </label>
+                    <label>
+                      Seats
                       <select
-                        aria-label="Seats per slot"
-                        value={r.capacity}
+                        value={b.capacity}
                         onChange={(e) => update(i, { capacity: Number(e.target.value) })}
                       >
                         {[1, 2, 3, 4].map((n) => (
@@ -719,27 +738,38 @@ function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => voi
                           </option>
                         ))}
                       </select>
-                    </td>
-                    <td>
+                    </label>
+                    <button
+                      className="linklike block__remove"
+                      onClick={() => setBlocks(blocks.filter((_, j) => j !== i))}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <div className="block__days" role="group" aria-label="Days">
+                    {WEEKDAYS.map((d, k) => (
                       <button
-                        className="linklike"
-                        onClick={() => setRules(rules.filter((_, j) => j !== i))}
+                        key={d}
+                        type="button"
+                        className="daytoggle"
+                        aria-pressed={b.days.includes(k + 1)}
+                        onClick={() => toggleDay(i, k + 1)}
                       >
-                        Remove
+                        {d}
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
             <div className="actions">
               <button
                 className="btn btn--quiet"
                 onClick={() =>
-                  setRules([
-                    ...rules,
+                  setBlocks([
+                    ...blocks,
                     {
-                      weekday: 1,
+                      days: [1, 2, 3, 4, 5, 6],
                       startTime: '09:00',
                       endTime: '13:00',
                       slotMinutes: 15,
@@ -756,7 +786,7 @@ function HoursAndLeave({ doctor, onClose }: { doctor: Doctor; onClose: () => voi
             </div>
             {saved && (
               <p className="lead" role="status">
-                Saved. Empty slots outside these hours are closed; slots with patients are kept.
+                Saved. The board has been updated.
               </p>
             )}
           </>

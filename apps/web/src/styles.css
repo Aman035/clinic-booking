@@ -477,7 +477,10 @@ legend + * { clear: both; }
   text-align: left;
 }
 .add:hover { border-color: var(--brand); border-style: solid; color: var(--brand); background: var(--brand-weak); }
-.seats { margin: 0; font-weight: 400; }
+.seats { margin: 0; font-weight: 400; opacity: 0; transition: opacity 0.15s; }
+/* The per-slot seats control only appears where the receptionist is looking. */
+td:hover .seats, .seats:focus-within { opacity: 1; }
+@media (hover: none) { .seats { opacity: 1; } }
 .seats select { margin: 0; padding: 0.2rem 1.5rem 0.2rem 0.4rem; width: auto; font-size: 0.75rem; height: 100%; color: var(--ink-2); }
 .closed { color: var(--ink-3); font-size: 0.8125rem; margin: 0; }
 
@@ -497,10 +500,15 @@ legend + * { clear: both; }
 .link-box { word-break: break-all; background: var(--sunken); padding: 0.6rem 0.75rem; border-radius: var(--r-sm); font-size: 0.8125rem; }
 .leave-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
 .leave-form label { margin: 0; }
-.hours { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-top: 0.5rem; }
-.hours th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 0.75rem; padding: 0.25rem; border-bottom: 1px solid var(--line); }
-.hours td { padding: 0.25rem; }
-.hours select, .hours input { margin: 0; padding: 0.35rem 0.45rem; font-size: 0.875rem; }
+.blocks { display: grid; gap: 0.6rem; margin-top: 0.6rem; }
+.block { border: 1px solid var(--line); border-radius: var(--r); padding: 0.75rem; background: var(--surface); }
+.block__times { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-end; }
+.block__times label { margin: 0; font-size: 0.75rem; color: var(--ink-2); }
+.block__times input, .block__times select { margin-top: 0.2rem; padding: 0.35rem 0.45rem; font-size: 0.875rem; width: auto; }
+.block__remove { margin-left: auto; padding-bottom: 0.45rem; font-size: 0.8125rem; }
+.block__days { display: flex; gap: 0.3rem; margin-top: 0.6rem; flex-wrap: wrap; }
+.daytoggle { padding: 0.25rem 0.55rem; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.daytoggle[aria-pressed='true'] { background: var(--brand); border-color: var(--brand); color: #fff; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
