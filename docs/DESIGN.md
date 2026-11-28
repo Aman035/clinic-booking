@@ -33,7 +33,8 @@ rush. We need a booking system where:
 - links and messages reveal the minimum (health data), and messaging costs under ₹1 per
   appointment.
 
-It has to work at today's scale (400 clinics) and at 1,500 clinics in 18 months.
+It has to work at today's scale (400 clinics) and at 1,500 clinics in 18 months. The full problem
+statement, with the numbers and goals, is in [PROBLEM.md](PROBLEM.md).
 
 ## 2. Requirements
 

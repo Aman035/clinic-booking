@@ -31,9 +31,10 @@ of 200, including queueing on one row lock. Your numbers will differ; the 1/199 
 |---|---|---|
 | ![Booking](docs/images/patient-booking.jpg) | ![Patient link](docs/images/patient-link.jpg) | ![Reception board](docs/images/reception-board.jpg) |
 
-The system design, written as an HLD (requirements, estimations, API design, architecture,
-drawbacks, improvements) for the 18-month target of 1,500 clinics and 1,000 bookings a minute, is in
-**[docs/DESIGN.md](docs/DESIGN.md)**.
+- **Problem statement** (scale, product directives, goals): [docs/PROBLEM.md](docs/PROBLEM.md)
+- **System design** as an HLD (requirements, estimations, API design, architecture, drawbacks,
+  improvements) for the 18-month target of 1,500 clinics and 1,000 bookings a minute:
+  [docs/DESIGN.md](docs/DESIGN.md)
 
 ---
 
@@ -451,6 +452,7 @@ apps/
       router.ts                hash routing
       pages/                   Book, Manage (patient link), Reception and Inbox (lazy)
 docs/
+  PROBLEM.md                   the problem statement: scale, directives, goals
   DESIGN.md                    system design (HLD) for the 18-month scale
 ```
 
