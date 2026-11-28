@@ -31,7 +31,8 @@ async function clinicWithSlots(n: number) {
     );
     slotIds.push(rows[0].id);
   }
-  return { clinicId: c[0].id as string, slotIds, from: new Date(base - 60_000), to: new Date(base + n * 15 * 60_000) };
+  // The measured window starts two hours back, so a slot can be moved into the past and still count.
+  return { clinicId: c[0].id as string, slotIds, from: new Date(Date.now() - 2 * 60 * 60_000), to: new Date(base + n * 15 * 60_000) };
 }
 
 describe('day stats', () => {
@@ -61,10 +62,16 @@ describe('day stats', () => {
          FROM slots s WHERE s.id = a.slot_id AND a.id = $1`,
       [ids[0]],
     );
-    // P1: no-show. P2: cancelled by the clinic. P3: cancelled by the patient.
-    await transition(ctx.deps, ids[1]!, 'no_show', clinic);
+    // P2: cancelled by the clinic. P3: cancelled by the patient.
     await transition(ctx.deps, ids[2]!, 'cancel', clinic);
     await transition(ctx.deps, ids[3]!, 'cancel', { actor: 'patient' });
+    // P1: no-show, which is only possible once their time has come. Move their slot into the past
+    // while keeping it inside the day being measured.
+    await ctx.db.query(
+      `UPDATE slots SET starts_at = now() - interval '30 minutes', ends_at = now() - interval '15 minutes' WHERE id = $1`,
+      [slotIds[1]],
+    );
+    await transition(ctx.deps, ids[1]!, 'no_show', clinic);
 
     const stats = await dayStats(ctx.db, clinicId, from, to);
     expect(stats).toMatchObject({
@@ -73,7 +80,6 @@ describe('day stats', () => {
       clinicCancellations: 1,
       patientCancellations: 1,
       avgWaitMinutes: 25, // only P0 was called in; early arrival is not counted as waiting
-      p90WaitMinutes: 25,
       // 4 sent confirmations at 16p = 64p, over the 2 appointments that went ahead
       messagePaisePerAppointment: 32,
     });

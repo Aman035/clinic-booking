@@ -59,6 +59,8 @@ export async function transition(
          FROM slots s
         WHERE a.id = $1 AND s.id = a.slot_id AND a.status = ANY($3::appointment_status[])
           AND ($4 <> 'patient' OR s.starts_at > now())
+          -- nobody can be a no-show before their appointment has started
+          AND ($2::appointment_status <> 'no_show' OR s.starts_at <= now())
           AND ($5::uuid IS NULL OR a.clinic_id = $5)
     RETURNING a.slot_id, a.clinic_id, s.starts_at`,
       [appointmentId, t.to, t.from, actor, clinicScope],
@@ -74,6 +76,9 @@ export async function transition(
       if (actor === 'patient' && new Date(current.startsAt) <= new Date()) {
         throw new AppError('TOO_LATE', 'This appointment has already started');
       }
+      if (action === 'no_show' && new Date(current.startsAt) > new Date()) {
+        throw new AppError('TOO_EARLY', 'A patient can only be marked as a no-show once their time has started');
+      }
       throw new AppError('INVALID_TRANSITION', `Cannot ${action} an appointment that is ${current.status}`);
     }
 
@@ -83,6 +88,16 @@ export async function transition(
       action: `appointment.${action}`,
       appointmentId,
     });
+
+    // Once the patient is at the desk (or definitely not coming), unsent confirmations and
+    // reminders have nothing left to say.
+    if (t.to === 'checked_in' || t.to === 'no_show') {
+      await tx.query(
+        `UPDATE messages SET status = 'skipped'
+          WHERE appointment_id = $1 AND status IN ('pending', 'sending') AND kind <> 'cancellation'`,
+        [appointmentId],
+      );
+    }
 
     if (t.to === 'cancelled') {
       await releaseSeat(tx, appointmentId, updated.rows[0]!.slot_id);

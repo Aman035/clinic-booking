@@ -30,6 +30,6 @@ export function reminder(d: TemplateData): string {
 }
 
 export function cancellation(d: TemplateData): string {
-  return `Sorry, ${d.clinicName} has had to cancel your appointment with ${d.doctorName} on ${when(d)}. Please call the clinic or book again to choose a new time.`;
+  return `Sorry, ${d.clinicName} has had to cancel your appointment with ${d.doctorName} on ${when(d)}. To book another time: ${d.link}`;
 }
 

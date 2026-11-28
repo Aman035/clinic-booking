@@ -140,6 +140,16 @@ describe('messages', () => {
     expect(rows).toEqual([{ status: 'skipped' }]);
   });
 
+  it('drops unsent messages once the patient has checked in', async () => {
+    const { appointment } = await bookWithReason();
+    const staff = await makeStaff(ctx.db, appointment.clinicId);
+    await transition(ctx.deps, appointment.id, 'check_in', { actor: 'clinic', ...staff });
+
+    expect(await processDueMessages(ctx.deps, new MockProvider())).toBe(0);
+    const { rows } = await ctx.db.query(`SELECT DISTINCT status FROM messages WHERE appointment_id = $1`, [appointment.id]);
+    expect(rows).toEqual([{ status: 'skipped' }]);
+  });
+
   it('hands each due message to exactly one worker', async () => {
     for (let i = 0; i < 30; i++) {
       const { slotId } = await makeSlot(ctx.db);

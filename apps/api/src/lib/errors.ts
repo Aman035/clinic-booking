@@ -14,7 +14,8 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'RATE_LIMITED'
   | 'BOOKING_LIMIT'
-  | 'SLOT_CLOSED';
+  | 'SLOT_CLOSED'
+  | 'TOO_EARLY';
 
 const STATUS: Record<ErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -32,6 +33,7 @@ const STATUS: Record<ErrorCode, number> = {
   RATE_LIMITED: 429,
   BOOKING_LIMIT: 409,
   SLOT_CLOSED: 409,
+  TOO_EARLY: 409,
 };
 
 export class AppError extends Error {

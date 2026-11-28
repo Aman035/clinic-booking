@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
 import { bookSlot, MAX_UPCOMING_ONLINE_BOOKINGS, type BookingInput } from '../../src/modules/booking/booking.service.js';
 import { transition } from '../../src/modules/appointments/appointment.service.js';
-import { createTestContext, makeSlot, phone, resetDb, slotState } from '../helpers.js';
+import { createTestContext, makeSlot, makeStaff, phone, resetDb, slotState } from '../helpers.js';
 
 const ctx = createTestContext();
 afterAll(() => ctx.close());
@@ -174,6 +174,17 @@ describe('cancellation', () => {
     await ctx.db.query(`UPDATE slots SET starts_at = now() - interval '1 minute' WHERE id = $1`, [slotId]);
 
     expect(await codeOf(transition(ctx.deps, appointment.id, 'cancel', { actor: 'patient' }))).toBe('TOO_LATE');
+  });
+
+  it('only allows a no-show once the appointment has started', async () => {
+    const { slotId, clinicId } = await makeSlot(ctx.db, { startsInMinutes: 30 });
+    const { appointment } = await bookSlot(ctx.deps, input(slotId, 1));
+    const staff = await makeStaff(ctx.db, clinicId);
+    const clinic = { actor: 'clinic' as const, ...staff };
+
+    expect(await codeOf(transition(ctx.deps, appointment.id, 'no_show', clinic))).toBe('TOO_EARLY');
+    await ctx.db.query(`UPDATE slots SET starts_at = now() - interval '5 minutes' WHERE id = $1`, [slotId]);
+    expect((await transition(ctx.deps, appointment.id, 'no_show', clinic)).appointment.status).toBe('no_show');
   });
 
   it('keeps clinic-only actions away from patients', async () => {

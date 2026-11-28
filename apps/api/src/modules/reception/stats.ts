@@ -14,7 +14,6 @@ export interface DayStats {
    * to being called in. Early arrivals do not count as clinic-caused waiting.
    */
   avgWaitMinutes: number | null;
-  p90WaitMinutes: number | null;
   /** Messaging spend per appointment that went ahead, in paise, before GST. */
   messagePaisePerAppointment: number | null;
 }
@@ -34,8 +33,6 @@ export async function dayStats(q: Queryable, clinicId: string, from: Date, to: D
        count(*) FILTER (WHERE status = 'cancelled' AND cancelled_by = 'patient')::int AS "patientCancellations",
        -- greatest() ignores NULLs, so filter explicitly: only patients who were called in count.
        round(avg(greatest(wait_min, 0)) FILTER (WHERE wait_min IS NOT NULL))::int AS "avgWaitMinutes",
-       round((percentile_cont(0.9) WITHIN GROUP (ORDER BY greatest(wait_min, 0))
-              FILTER (WHERE wait_min IS NOT NULL))::numeric)::int AS "p90WaitMinutes",
        -- All spend for the day's appointments (including messages to people who later cancelled),
        -- divided by appointments that went ahead. Errs on the high side.
        (SELECT round(coalesce(sum(m.cost_paise), 0)::numeric
