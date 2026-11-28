@@ -336,7 +336,8 @@ function ClinicBoard({ session }: { session: StaffSession }) {
                   <th scope="col" key={d.id}>
                     {d.name}
                     <span className="muted small">{d.specialty}</span>
-                    <RunningLate doctor={d} />
+                    {/* A delay is about today only */}
+                    {date === isoDate(0) && <RunningLate doctor={d} />}
                     <button className="linklike small" onClick={() => setHoursFor(d)}>
                       Hours and leave
                     </button>
