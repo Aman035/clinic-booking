@@ -361,14 +361,14 @@ Prices (checked 27 Nov 2026):
 
 - **WhatsApp.** Meta charges per delivered message by category and country, effective 1 July 2025,
   and utility templates sent inside an open customer service window stopped being free on
-  1 Oct 2026 ([Meta pricing docs](https://developers.facebook.com/docs/whatsapp/pricing)). Meta
-  publishes the INR rate card as a linked CSV which I could not read directly. Several independent
-  write-ups of that card put the India **utility rate at ₹0.115** and marketing at ₹0.863, with
-  Business Solution Providers charging roughly **₹0.145 to ₹0.16** per utility message, plus
+  1 Oct 2026 ([Meta pricing docs](https://developers.facebook.com/docs/whatsapp/pricing)).
+  Published breakdowns of Meta's India rate card put the **utility rate at ₹0.115** and marketing
+  at ₹0.863, with Business Solution Providers charging roughly **₹0.145 to ₹0.16** per utility
+  message, plus
   18% GST ([1](https://dev.to/xreach51/whatsapp-business-api-pricing-in-india-2026-every-layer-of-the-bill-12i7),
   [2](https://www.messagify.in/blog/whatsapp-api-pricing-india),
-  [3](https://amomic.in/blog/whatsapp-business-api-pricing-india)). Confirm against Meta's CSV
-  before committing a budget.
+  [3](https://amomic.in/blog/whatsapp-business-api-pricing-india)). Confirm against Meta's
+  current rate card before committing a budget.
 - **SMS.** DLT-registered transactional SMS is commonly quoted at **₹0.12 to ₹0.30** per segment at
   volume, before GST. Fast2SMS publishes ₹0.25 at its entry slab, and MSG91 is quoted from ₹0.25
   down to ₹0.16 ([Fast2SMS](https://fast2sms.com/pricing),
