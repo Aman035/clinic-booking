@@ -48,7 +48,7 @@ It has to work at today's scale (400 clinics) and at 1,500 clinics in 18 months.
 | F3 | Every booking is confirmed at once by WhatsApp (SMS fallback) with a link to cancel or book another time, with no app and no login. The booking is the confirmation; there is no second confirm step |
 | F4 | Patients get a reminder before the appointment |
 | F5 | Receptionists see the clinic's day live: bookings and cancellations, as they happen |
-| F6 | Receptionists check patients in, mark no-shows and cancel |
+| F6 | Receptionists check patients in, call them in, mark no-shows (only once the time has started) and cancel |
 | F7 | A doctor can choose to overbook a slot (more than one patient per slot) |
 | F8 | A cancelled seat becomes bookable again immediately |
 

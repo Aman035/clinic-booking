@@ -283,7 +283,7 @@ message that is mid-send when the appointment is cancelled is dropped, not retri
 | Goal | What moves it | Metric to watch |
 |---|---|---|
 | **No-shows 22% to 12%** | The confirmation and a reminder the day before both carry a one-tap cancel, so people who can't come cancel instead of not turning up, and the seat goes straight back on sale | No-shows per day on the board; cancellations made more than 2 h ahead |
-| **Average wait 55 to 30 min** | "Running late", set by the receptionist, shows on the patient's link so they come later instead of waiting. Check-in and call-in are one tap each, so wait is measured, not guessed | Average and p90 wait on the board: call-in time minus slot start (or arrival, if late) |
+| **Average wait 55 to 30 min** | "Running late", set by the receptionist, shows on the patient's link so they come later instead of waiting. Check-in and call-in are one tap each, so wait is measured, not guessed | Average wait on the board: call-in time minus slot start (or arrival, if late) |
 | **Clinic cancellations 40/quarter to under 15** | Leave is entered once and closes the doctor's slots before patients book them. When leave lands on existing bookings, the receptionist sees who is affected, early | Cancellations where `cancelled_by = 'clinic'`, per clinic per quarter |
 | **App rating back to 4.2** | No install or login for the core jobs, fast pages, plain errors ("Someone just took 10:15. Pick another time.") | Store rating; failed bookings and link errors per day |
 | **Booking screen under 2 s at peak** | Tiny static bundle on a CDN; one indexed query per slot list with a 5 s cache header; the booking path never waits on messaging or fan-out | p95 of slot-list and booking latency, 9 to 11 a.m.; real-user page load |
@@ -321,14 +321,19 @@ only from a configured number of trusted proxies. The real controls are per acco
 sign-ins per 15 minutes) and per patient (at most 3 upcoming online bookings per phone, counted
 under the patient's row lock so racing requests cannot slip past).
 
-**Doctors' hours and leave.** Slots are generated 14 days ahead from each doctor's weekly hours
-by an hourly job; an advisory lock means one instance does it. Editing hours never touches slots
+**Doctors' hours and leave.** Slots are generated 14 days ahead from each doctor's weekly hours,
+edited as blocks ("9:00 to 1:00, 15 min slots, 1 seat, Mon to Sat"), by an hourly job; an advisory lock means one instance does it. Editing hours never touches slots
 with patients. Leave closes slots before anyone can book them and lists the patients already
 booked, which is the main lever on clinic cancellations.
 
-**Call-in and the day's numbers.** Check-in, then call-in, then done, each timestamped. The board
-shows the numbers behind the goals for the day: average and p90 wait, no-shows,
-cancellations by the clinic, and messaging cost per appointment.
+**Call-in and the day's numbers.** Check-in, then call-in, then done, each timestamped. A no-show
+can only be marked once the appointment time has started. The board shows the day in two groups,
+each figure with a plain explanation on hover:
+
+- *Today's visits:* booked (not arrived yet), waiting, with doctor, seen, no-shows.
+- *Against the goals:* average wait (appointment time, or arrival if late, to being called in;
+  only patients already called in count), cancelled by patient, cancelled by clinic, and
+  messaging spend per appointment that went ahead.
 
 **Mock phone inbox.** Messaging is mocked, so `#/inbox` shows what a number would have received,
 with working links. It is opt-in (`DEV_INBOX`), on in the local compose only.
@@ -341,7 +346,7 @@ make test      # tests only (starts Postgres in Docker if needed)
 make demo      # load demo against a running API (API_URL=... to point elsewhere)
 ```
 
-95 tests (`make check` on 28 Nov 2026): 43 unit, 52 integration against a real Postgres. Every
+97 tests (`make check` on 28 Nov 2026): 43 unit, 54 integration against a real Postgres. Every
 number in this README comes from one of these commands. The tests that matter most:
 
 | Test | What it proves |
@@ -354,6 +359,8 @@ number in this README comes from one of these commands. The tests that matter mo
 | Patient link view | keys asserted exactly; name, phone and reason absent |
 | 3 message workers in parallel | each due message sent exactly once |
 | Cancel while a message is mid-send | message dropped, not retried |
+| No-show before the appointment time | refused with `TOO_EARLY`; allowed once it has started |
+| Patient checked in before their confirmation went out | unsent messages are dropped |
 | Staff of clinic A act on clinic B | `404` every time, nothing changes |
 | Faked `X-Forwarded-For` on sign-in | still rate limited |
 
