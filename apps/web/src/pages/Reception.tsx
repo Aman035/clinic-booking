@@ -346,6 +346,14 @@ function ClinicBoard({ session }: { session: StaffSession }) {
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={board.doctors.length + 1} className="grid__empty muted">
+                    No appointment times on this day. Doctors' weekly hours are under "Hours and
+                    leave".
+                  </td>
+                </tr>
+              )}
               {rows.map((r) => (
                 <tr
                   key={r.startsAt}
