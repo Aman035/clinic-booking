@@ -142,6 +142,7 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
                 key={d.iso}
                 className="day"
                 aria-pressed={day === d.iso}
+                aria-label={d.full}
                 onClick={() => {
                   setDay(d.iso);
                   setSlot(null);
@@ -152,6 +153,7 @@ export function BookPage({ clinicId, doctorId }: { clinicId?: string; doctorId?:
               </button>
             ))}
           </div>
+          <p className="day-full">{DAYS.find((d) => d.iso === day)?.full}</p>
           {notice && (
             <p className="error" role="alert">
               {notice}

@@ -219,21 +219,30 @@ legend + * { clear: both; }
   transform: rotate(45deg);
 }
 
-.days { display: flex; gap: 0.45rem; overflow-x: auto; padding-bottom: 0.25rem; margin-bottom: 0.9rem; scrollbar-width: none; }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; margin-bottom: 0.5rem; }
 .day {
-  flex: 0 0 auto;
-  min-width: 4.4rem;
-  padding: 0.45rem 0.5rem;
+  min-width: 0;
+  padding: 0.35rem 0;
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  font-weight: 600;
-  font-size: 0.875rem;
+  border-radius: var(--r-sm);
+  font-weight: 400;
+  font-size: 0.6875rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
 }
-.day span { display: block; font-weight: 400; font-size: 0.75rem; color: var(--ink-2); }
-.day[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
-.day[aria-pressed='true'] span { color: #c9d2dc; }
+.day span { display: block; font-weight: 650; font-size: 1rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.day[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #c9d2dc; }
+.day[aria-pressed='true'] span { color: #fff; }
+.day-full { margin: 0 0 0.9rem; font-size: 0.875rem; color: var(--ink-2); }
+
+/* Small phones (320 to 360px): give the week row and time grid a little more room. */
+@media (max-width: 380px) {
+  .page { padding-left: 0.75rem; padding-right: 0.75rem; }
+  .step { padding-left: 0.8rem; padding-right: 0.8rem; }
+}
 
 .times { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); gap: 0.45rem; }
 .time {
@@ -354,7 +363,8 @@ legend + * { clear: both; }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.topbar__left, .topbar__right { display: flex; align-items: center; gap: 1rem; }
+.topbar__left, .topbar__right { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+@media (max-width: 700px) { .topbar__user { display: none; } }
 .topbar__left .brand__name { display: none; }
 .topbar__clinic { border-left: 1px solid var(--line); padding-left: 1rem; }
 .topbar__clinic h1 { font-size: 1rem; margin: 0; }
@@ -513,3 +523,4 @@ td:hover .seats, .seats:focus-within { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+.grid td.grid__empty { padding: 2rem 1rem; text-align: center; }
