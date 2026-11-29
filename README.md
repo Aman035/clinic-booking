@@ -284,8 +284,9 @@ flowchart LR
   X[Cancellation] -->|"skips pending and in-flight,<br/>clinic cancel adds a notice"| M
 ```
 
-Each appointment gets its confirmation with the link right away and one reminder: 24 hours before,
-or 2 hours before for same-day bookings. If the clinic cancels, the patient also gets a notice. A
+Each appointment gets its confirmation with the link right away and one reminder: 24 hours before
+if it was booked more than a day ahead, 2 hours before if booked 3 to 25 hours ahead, and none if
+booked closer than that (the confirmation has just gone out). If the clinic cancels, the patient also gets a notice. A
 message that is mid-send when the appointment is cancelled is dropped, not retried.
 
 ## Goals: what moves each one

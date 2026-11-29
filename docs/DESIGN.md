@@ -303,7 +303,7 @@ The patient gets the same link, so from then on both kinds of booking behave ide
 every 60 seconds, so a missed event costs at most a minute of staleness, never wrong data.
 
 **Reminders.** Scheduled in the booking transaction: a confirmation now, one reminder 24 h before
-(or 2 h before for same-day bookings). Workers claim due rows with `SKIP LOCKED`, send WhatsApp
+(2 h before if booked 3 to 25 h ahead; none if booked closer than that). Workers claim due rows with `SKIP LOCKED`, send WhatsApp
 first and fall back to SMS with backoff, and never send for an appointment that is no longer live.
 
 ## 6. Deep dives
