@@ -31,6 +31,13 @@ of 200, including queueing on one row lock. Your numbers will differ; the 1/199 
 |---|---|---|
 | ![Booking](docs/images/patient-booking.jpg) | ![Patient link](docs/images/patient-link.jpg) | ![Reception board](docs/images/reception-board.jpg) |
 
+**Live demo:** [aman035.github.io/clinic-booking](https://aman035.github.io/clinic-booking/) ·
+[receptionist board](https://aman035.github.io/clinic-booking/#/reception) (logins below) ·
+[mock phone inbox](https://aman035.github.io/clinic-booking/#/inbox). The API runs on a free
+instance that sleeps when idle, so the first load can take up to a minute. The load demo against
+it: `API_URL=https://clinic-booking-api-8d3l.onrender.com npm run demo` printed
+`1 succeeded, 199 rejected` on 29 Nov 2026 (latency there reflects the free tier, not the design).
+
 - **Problem statement** (scale, product directives, goals): [docs/PROBLEM.md](docs/PROBLEM.md)
 - **System design** as an HLD (requirements, estimations, API design, architecture, drawbacks,
   improvements) for the 18-month target of 1,500 clinics and 1,000 bookings a minute:
@@ -75,7 +82,7 @@ make psql    # optional: psql shell in the Postgres container
 | Mock phone inbox (what patients receive) | http://localhost:8080/#/inbox |
 | API health | http://localhost:3000/healthz |
 
-Receptionist logins, one per clinic: `reception@indiranagar.example`,
+Receptionist logins, one per clinic (the same on the live demo): `reception@indiranagar.example`,
 `reception@koramangala.example`, `reception@whitefield.example`, password `clinic-demo-123`.
 
 A two-minute tour: sign in to the board as `reception@indiranagar.example` and pick tomorrow. In
